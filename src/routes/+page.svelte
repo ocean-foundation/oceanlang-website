@@ -161,12 +161,19 @@
 		<div class="development-note">
 			<h3>Development status</h3>
 			<p>
-				Ocean is young and still changing. Expect rough edges and a small standard library. Follow
-				development or contribute on
-				<a href="https://github.com/ocean-foundation/ocean-c" target="_blank" rel="noopener noreferrer">
+				Ocean is young and its behavior is still changing, however it is fully usable for many projects.
+				Be prepared for rough edges and a small standard library. Follow development or contribute on
+				<a href="https://github.com/ocean-foundation/ocean" target="_blank" rel="noopener noreferrer">
 					GitHub ↗
-				</a>.
-			</p>
+				</a>.<br><br>
+					Find a bug or want to request a feature? Open an issue on the relevant repository:
+				<a href="https://github.com/ocean-foundation/ocean" target="_blank" rel="noopener noreferrer">
+					ocean-foundation/ocean ↗
+				</a> for compiler issues and 
+				<a href="https://github.com/ocean-foundation/ocean" target="_blank" rel="noopener noreferrer">
+					ocean-foundation/ocean-src ↗
+				</a> for standard library issues.
+				</p>
 		</div>
 	</section>
 </main>
