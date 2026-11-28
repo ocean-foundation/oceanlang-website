@@ -132,10 +132,11 @@ func main() {
 The sort is stable: elements that compare equal keep their original order, so you can sort by one key and then by another. It takes O(n log n) time and uses a temporary copy of the array. Strings sort by byte value, so upper-case letters come before lower-case ones. `sort.IsSorted<T>(items, less)` checks an order, and `sort.Reverse<T>(&items)` reverses an array in place.
 
 --- searching | Searching
-`sort.SearchInts(items, value)` and `sort.SearchStrings(items, value)` find a value in a sorted array by binary search. They return its index, or the index where it would be inserted to keep the array sorted. For other searches, `sort.Search(n, found)` returns the first index from 0 to `n` for which `found(index)` is true, assuming it is false up to some point and true after it.
+`sort.SearchInts(items, value)` and `sort.SearchStrings(items, value)` find a value in a sorted array by binary search. They return its index, or the index where it would be inserted to keep the array sorted. For other searches, `sort.Search(n, found)` returns the first index from 0 to `n` for which `found(index)` is true, assuming it is false up to some point and true after it. For data that isn't sorted, `sort.LinearSearch(n, found)` checks each index from 0 in turn and returns the first one for which `found(index)` is true, or -1 if there is none.
 ```code
 // check: run
 // expect: 2 4
+// expect: 1 -1
 package main;
 
 import "io";
@@ -144,6 +145,10 @@ import "sort";
 func main() {
     items := []int{10, 20, 30, 40};
     io.Println(sort.SearchInts(items, 30), " ", sort.SearchInts(items, 99));
+
+    unsorted := []int{7, 3, 9};
+    io.Println(sort.LinearSearch(len(unsorted), func(i int) bool { return unsorted[i] == 3; }), " ",
+        sort.LinearSearch(len(unsorted), func(i int) bool { return unsorted[i] == 5; }));
 }
 ```
 

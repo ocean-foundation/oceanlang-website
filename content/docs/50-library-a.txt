@@ -155,13 +155,13 @@ Method | Returns
 `Read()` | `Result<int>`: the next byte as 0–255, or -1 at end of file
 `Readn(n)` | `Result<os.ReadResult>`: exactly `n` bytes in `Bytes` (zero-padded), with `End` set if the file ended early
 `Readchunk(n)` | `Result<[]i8>`: up to `n` bytes; empty at end of file
-`Readend()` | `Result<array<i8>>`: everything from the current position to the end
-`Readall()` | `Result<array<i8>>`: the whole file, without moving the current position
+`Readend()` | `Result<[]i8>`: everything from the current position to the end
+`Readall()` | `Result<[]i8>`: the whole file, without moving the current position
 `PollRead()` | `Result<int>`: how many bytes can be read without waiting (0 if none yet); end of file also counts as ready
 `Size()` | `Result<int>`: the file's size in bytes
 `Setpos(offset)` | Move to a byte offset, from 0 up to the size
 @after
-To turn bytes into a string, slice them into a dynamic array and cast: `text := file.Readall().unwrap()[:] -> string;`.
+`Readchunk`, `Readend`, and `Readall` return dynamic byte arrays, so you can append to the result directly. To turn bytes into a string, cast them: `text := file.Readall().unwrap() -> string;`.
 
 `IsOpen()`, `CanRead()`, `CanWrite()`, and `IsBinary()` describe a file. `Read`, `Readn`, `Readchunk`, `Readend`, `Readall`, and `PollRead` panic if the file is closed or lacks read access. `Write` panics if the file is closed or lacks write access. `Size` panics if the file is closed. These methods return errors for operating-system failures. `Close()` and `Setpos()` panic if the operating system reports a failure. Calling `Read` again after it reports EOF also panics.
 

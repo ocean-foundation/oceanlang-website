@@ -814,9 +814,9 @@ export const docs: Doc[] = [
         "id": "dynamic",
         "title": "Dynamic arrays",
         "text": "A dynamic array, `[]T`, starts empty unless you give it elements. Create one with a literal, `[]int{1, 2}`, with `make([]int)`, or just by declaring `items: []int;`. It grows as you add to it.",
-        "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    items := make([]int);\n    items.append(3, 4);       // [3 4]\n    items.prepend(1);         // [1 3 4]\n    items.add(1, 2);          // insert 2 at index 1: [1 2 3 4]\n    io.Println(items, \" \", items.length);\n\n    last := items.pop();      // removes and returns 4\n    first := items.remove(0); // removes and returns 1\n    io.Println(last, \" \", first, \" \", items);\n}",
+        "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    items := make([]int);\n    items.append(3, 4);       // [3 4]\n    items.prepend(1);         // [1 3 4]\n    items.add(1, 2);          // insert 2 at index 1: [1 2 3 4]\n    io.Println(items, \" \", items.length);\n\n    last := items.pop();      // removes and returns 4\n    first := items.remove(0); // removes and returns 1\n    io.Println(last, \" \", first, \" \", items, \" \", items.contains(3));\n}",
         "note": "",
-        "after": "Removing from an empty array, or with an invalid index, is a bounds error. When a dynamic array runs out of room it at least doubles its capacity, so appending one element at a time is efficient on average.",
+        "after": "Removing from an empty array, or with an invalid index, is a bounds error. When a dynamic array runs out of room it at least doubles its capacity, so appending one element at a time is efficient on average.\n\n`contains` uses Ocean's normal equality, so strings and structs match by content and NaN never matches. It checks each element in turn.",
         "table": {
           "headers": [
             "Operation",
@@ -846,6 +846,10 @@ export const docs: Doc[] = [
             [
               "`array()`",
               "Return a fixed-size copy of the current elements"
+            ],
+            [
+              "`contains(value)`",
+              "Report whether any element is equal to `value`"
             ],
             [
               "`length`, `capacity`",
@@ -928,8 +932,15 @@ export const docs: Doc[] = [
       {
         "id": "iterate",
         "title": "Iterating",
-        "text": "A `range` loop over a map visits each key, or each key and value. The order is not specified and can differ from insertion order, so if order matters, collect the keys in an array and sort it with `sort.Strings` or `sort.Ints`. The loop walks a snapshot, so modifying the map inside the loop does not disturb the iteration.",
+        "text": "A `range` loop over a map visits each key, or each key and value. The order is not specified and can differ from insertion order, so if order matters, get the keys with `m.keys()` and sort them with `sort.Strings` or `sort.Ints`. The loop walks a snapshot, so modifying the map inside the loop does not disturb the iteration.",
         "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    stock := map[string]int{\"rope\": 3, \"sail\": 1};\n    for (item, count := range stock) {\n        io.Printfln(\"{}: {}\", item, count);\n    }\n}",
+        "note": ""
+      },
+      {
+        "id": "listing",
+        "title": "Listing keys and values",
+        "text": "`m.keys()` returns a new dynamic array holding every key, and `m.values()` one holding every value. Both are independent copies, so changing them does not affect the map. The order is not specified, but for a map you have not changed in between, `keys()[i]` and `values()[i]` belong to the same entry. When the key or value type is an interface such as `any`, the result is a `mixed` array, because entries may hold different concrete types.",
+        "code": "package main;\n\nimport \"io\";\nimport \"sort\";\n\nfunc main() {\n    stock := map[string]int{\"sail\": 1, \"rope\": 3};\n    names := stock.keys();\n    sort.Strings(&names);\n\n    total := 0;\n    for (_, count := range stock.values()) total += count;\n    io.Println(names, \" \", total);\n}",
         "note": ""
       },
       {
@@ -2339,7 +2350,7 @@ export const docs: Doc[] = [
         "text": "For line- or word-based reading, wrap a file in an `io.Scanner`. For raw bytes, use the file's own read methods.",
         "code": "",
         "note": "",
-        "after": "To turn bytes into a string, slice them into a dynamic array and cast: `text := file.Readall().unwrap()[:] -> string;`.\n\n`IsOpen()`, `CanRead()`, `CanWrite()`, and `IsBinary()` describe a file. `Read`, `Readn`, `Readchunk`, `Readend`, `Readall`, and `PollRead` panic if the file is closed or lacks read access. `Write` panics if the file is closed or lacks write access. `Size` panics if the file is closed. These methods return errors for operating-system failures. `Close()` and `Setpos()` panic if the operating system reports a failure. Calling `Read` again after it reports EOF also panics.",
+        "after": "`Readchunk`, `Readend`, and `Readall` return dynamic byte arrays, so you can append to the result directly. To turn bytes into a string, cast them: `text := file.Readall().unwrap() -> string;`.\n\n`IsOpen()`, `CanRead()`, `CanWrite()`, and `IsBinary()` describe a file. `Read`, `Readn`, `Readchunk`, `Readend`, `Readall`, and `PollRead` panic if the file is closed or lacks read access. `Write` panics if the file is closed or lacks write access. `Size` panics if the file is closed. These methods return errors for operating-system failures. `Close()` and `Setpos()` panic if the operating system reports a failure. Calling `Read` again after it reports EOF also panics.",
         "table": {
           "headers": [
             "Method",
@@ -2360,11 +2371,11 @@ export const docs: Doc[] = [
             ],
             [
               "`Readend()`",
-              "`Result<array<i8>>`: everything from the current position to the end"
+              "`Result<[]i8>`: everything from the current position to the end"
             ],
             [
               "`Readall()`",
-              "`Result<array<i8>>`: the whole file, without moving the current position"
+              "`Result<[]i8>`: the whole file, without moving the current position"
             ],
             [
               "`PollRead()`",
@@ -3219,8 +3230,8 @@ export const docs: Doc[] = [
       {
         "id": "searching",
         "title": "Searching",
-        "text": "`sort.SearchInts(items, value)` and `sort.SearchStrings(items, value)` find a value in a sorted array by binary search. They return its index, or the index where it would be inserted to keep the array sorted. For other searches, `sort.Search(n, found)` returns the first index from 0 to `n` for which `found(index)` is true, assuming it is false up to some point and true after it.",
-        "code": "package main;\n\nimport \"io\";\nimport \"sort\";\n\nfunc main() {\n    items := []int{10, 20, 30, 40};\n    io.Println(sort.SearchInts(items, 30), \" \", sort.SearchInts(items, 99));\n}",
+        "text": "`sort.SearchInts(items, value)` and `sort.SearchStrings(items, value)` find a value in a sorted array by binary search. They return its index, or the index where it would be inserted to keep the array sorted. For other searches, `sort.Search(n, found)` returns the first index from 0 to `n` for which `found(index)` is true, assuming it is false up to some point and true after it. For data that isn't sorted, `sort.LinearSearch(n, found)` checks each index from 0 in turn and returns the first one for which `found(index)` is true, or -1 if there is none.",
+        "code": "package main;\n\nimport \"io\";\nimport \"sort\";\n\nfunc main() {\n    items := []int{10, 20, 30, 40};\n    io.Println(sort.SearchInts(items, 30), \" \", sort.SearchInts(items, 99));\n\n    unsorted := []int{7, 3, 9};\n    io.Println(sort.LinearSearch(len(unsorted), func(i int) bool { return unsorted[i] == 3; }), \" \",\n        sort.LinearSearch(len(unsorted), func(i int) bool { return unsorted[i] == 5; }));\n}",
         "note": ""
       }
     ]

@@ -243,7 +243,7 @@ A dynamic array, `[]T`, starts empty unless you give it elements. Create one wit
 ```code
 // check: run
 // expect: [1 2 3 4] 4
-// expect: 4 1 [2 3]
+// expect: 4 1 [2 3] true
 package main;
 
 import "io";
@@ -257,7 +257,7 @@ func main() {
 
     last := items.pop();      // removes and returns 4
     first := items.remove(0); // removes and returns 1
-    io.Println(last, " ", first, " ", items);
+    io.Println(last, " ", first, " ", items, " ", items.contains(3));
 }
 ```
 @table
@@ -268,9 +268,12 @@ Operation | Effect
 `remove(index)` | Remove and return the element at `index`
 `pop()` | Remove and return the last element
 `array()` | Return a fixed-size copy of the current elements
+`contains(value)` | Report whether any element is equal to `value`
 `length`, `capacity` | Number of elements, and the number of elements that fit before more memory is needed
 @after
 Removing from an empty array, or with an invalid index, is a bounds error. When a dynamic array runs out of room it at least doubles its capacity, so appending one element at a time is efficient on average.
+
+`contains` uses Ocean's normal equality, so strings and structs match by content and NaN never matches. It checks each element in turn.
 
 --- indexing | Indexing and checked reads
 `items[i]` reads or writes element `i`, counting from zero. An index outside the array is a runtime error that stops the program. When an index might be out of range, use the two-value form instead: `value, ok := items[i];` gives the element and `true`, or the type's default value and `false`, without stopping.
@@ -379,7 +382,7 @@ func main() {
 ```
 
 --- iterate | Iterating
-A `range` loop over a map visits each key, or each key and value. The order is not specified and can differ from insertion order, so if order matters, collect the keys in an array and sort it with `sort.Strings` or `sort.Ints`. The loop walks a snapshot, so modifying the map inside the loop does not disturb the iteration.
+A `range` loop over a map visits each key, or each key and value. The order is not specified and can differ from insertion order, so if order matters, get the keys with `m.keys()` and sort them with `sort.Strings` or `sort.Ints`. The loop walks a snapshot, so modifying the map inside the loop does not disturb the iteration.
 ```code
 package main;
 
@@ -390,6 +393,27 @@ func main() {
     for (item, count := range stock) {
         io.Printfln("{}: {}", item, count);
     }
+}
+```
+
+--- listing | Listing keys and values
+`m.keys()` returns a new dynamic array holding every key, and `m.values()` one holding every value. Both are independent copies, so changing them does not affect the map. The order is not specified, but for a map you have not changed in between, `keys()[i]` and `values()[i]` belong to the same entry. When the key or value type is an interface such as `any`, the result is a `mixed` array, because entries may hold different concrete types.
+```code
+// check: run
+// expect: [rope sail] 4
+package main;
+
+import "io";
+import "sort";
+
+func main() {
+    stock := map[string]int{"sail": 1, "rope": 3};
+    names := stock.keys();
+    sort.Strings(&names);
+
+    total := 0;
+    for (_, count := range stock.values()) total += count;
+    io.Println(names, " ", total);
 }
 ```
 
