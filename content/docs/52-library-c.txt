@@ -66,7 +66,7 @@ title: strconv
 desc: Convert integers to and from text in any base, parse booleans, and quote strings.
 
 --- integers | Integers and text
-`strconv.Itoa(n)` formats an integer in base 10 and `strconv.Atoi(text)` parses one. `FormatInt(n, base)` and `FormatUint(n, base)` format in any base from 2 to 36, and `ParseInt(text, base)` and `ParseUint(text, base)` parse them. Parsing returns a `Result`: text that isn't a valid number in that base, or doesn't fit in 64 bits, is an error rather than a panic.
+`strconv.Itoa(n)` formats an integer in base 10 and `strconv.Atoi(text)` parses one. `FormatInt(n, base)` and `FormatUint(n, base)` format in any base from 2 to 36, and `ParseInt(text, base)` and `ParseUint(text, base)` parse them. Parsing returns an error `Result` for text that is invalid in that base or represents a number outside the 64-bit range.
 ```code
 // check: run
 // expect: ff 11111111 255
@@ -82,7 +82,7 @@ func main() {
 }
 ```
 @after
-Parsing accepts an optional `+` or `-` (not for `ParseUint`) followed by digits; letters above 9 can be either case. Prefixes such as `0x`, digit separators, and spaces are rejected. An invalid base panics in the format functions and is an error in the parse functions. `ParseBool` accepts `true` and `false`, and `FormatBool` produces them.
+Parsing accepts an optional `+` or `-` (not for `ParseUint`) followed by digits; letters above 9 can be either case. Prefixes such as `0x`, digit separators, and spaces are rejected. Both formatting and parsing panic if the supplied base is outside 2–36. `ParseBool` accepts `true` and `false`, and `FormatBool` produces them.
 
 --- quoting | Quoting
 `strconv.Quote(text)` returns the text as a double-quoted Ocean string literal, with quotes, backslashes, and control characters escaped, which is handy for showing text with invisible characters. `strconv.Unquote(literal)` reverses it and accepts every escape Ocean string literals allow, including `\u` and `\U` escapes.

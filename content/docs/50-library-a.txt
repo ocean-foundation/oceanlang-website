@@ -26,7 +26,7 @@ Floats print with two decimal places by default. Use `io.FormatFloat(x)` for the
 --- formatting | Formatting with placeholders
 `io.Printf` and `io.Printfln` take a format string in which each `{}` is replaced by the next argument, printed as `io.Print` would print it. `Printfln` adds a newline. To include a literal `{` before a `}`, escape it with a backslash, written `"\\{}"` in an Ocean string. There are no width or precision specifiers.
 
-`io.Sprint` and `io.Sprintf` return the text instead of printing it. Because a format string can have the wrong number of placeholders, `Sprintf` returns a `Result<string>`.
+`io.Sprint` and `io.Sprintf` return the text instead of printing it. `Sprintf` returns a `Result<string>`. `Sprintf`, `Printf`, and `Printfln` panic when the number of arguments does not match the number of placeholders.
 ```code
 // check: run
 // expect: 3 apples cost 1.50
@@ -44,7 +44,7 @@ func main() {
 The print functions return a `Result<int>` with the number of bytes written. Writing to standard output almost never fails, so most programs ignore the result. Check it when output goes somewhere that might fail, such as a closed pipe.
 
 --- stdin | Reading from standard input
-`io.Scanln()` reads one line from standard input, without the trailing newline. `io.Scan()` reads one word: it stops at any whitespace. Both return a `Result<string>`. At the end of input they succeed with an empty string. A carriage return before the newline is kept, so strip it yourself if you process Windows-style input.
+`io.Scanln()` reads one line from standard input, without the trailing newline. `io.Scan()` reads one word: it stops at any whitespace. Both return a `Result<string>`. An unavailable or closed standard input returns an error. At the end of input they succeed with an empty string. A carriage return before the newline is kept, so strip it yourself if you process Windows-style input.
 ```code
 // check: skip
 package main;
@@ -59,7 +59,7 @@ func main() {
 ```
 
 --- scanner | Scanners
-For files, or for more control, create a scanner with `io.NewScanner(file)`, passing an `os.File` opened for reading in text mode. A scanner buffers its input; use one scanner per file and don't mix it with direct reads on the same file.
+For files, or for more control, create a scanner with `io.NewScanner(file)`, passing an `os.File` opened for reading in text mode. Scanner methods panic if the scanner is uninitialized or its source file has been closed. A scanner buffers its input. Use one scanner per file and avoid mixing it with direct reads on the same file.
 @table
 Method | Returns
 `Scanln()` | `Result<string>`: the next line, without its newline
@@ -115,7 +115,7 @@ desc: Open, read, and write files, manage directories and paths on disk, read en
 `os.Args()` returns the command-line arguments as an array of strings. The first element is the path of the program itself, so the arguments you typed start at index 1. `os.Exit(code)` ends the whole process immediately with the given status. It does not run deferred calls, so prefer returning from `main` when you can.
 
 --- opening | Opening files
-`os.Open(path, mode)` opens a file and returns a `Result<os.File>`. The mode chooses what you can do with the file. Text and binary modes differ only in what you may do with them: a scanner can only read text-mode files.
+`os.Open(path, mode)` opens a file and returns a `Result<os.File>`. The mode chooses what you can do with the file. An invalid mode panics. Text and binary modes differ only in what you may do with them: a scanner can only read text-mode files.
 @table
 Mode | Meaning
 `os.FileMode.Read` | Read an existing file
@@ -163,7 +163,7 @@ Method | Returns
 @after
 To turn bytes into a string, slice them into a dynamic array and cast: `text := file.Readall().unwrap()[:] -> string;`.
 
-`IsOpen()`, `CanRead()`, `CanWrite()`, and `IsBinary()` describe a file. `Close()` and `Setpos()` panic if the operating system reports a failure; every other method reports problems through its `Result`. Reading again after the end of file has been reported panics.
+`IsOpen()`, `CanRead()`, `CanWrite()`, and `IsBinary()` describe a file. `Read`, `Readn`, `Readchunk`, `Readend`, `Readall`, and `PollRead` panic if the file is closed or lacks read access. `Write` panics if the file is closed or lacks write access. `Size` panics if the file is closed. These methods return errors for operating-system failures. `Close()` and `Setpos()` panic if the operating system reports a failure. Calling `Read` again after it reports EOF also panics.
 
 --- errors | Handling a missing file
 Opening a file that doesn't exist, or that you lack permission for, returns an error `Result` rather than panicking, so you can decide what to do.
@@ -357,7 +357,7 @@ func main() {
 }
 ```
 @after
-A nonzero exit status counts as an error, so `unwrap()` panics if the program fails. After it finishes, the command's `ExitCode` field holds the exit status (or -1 if the program was killed by a signal). Each command can run only once.
+A nonzero exit status counts as an error, so `unwrap()` panics if the program fails. After it finishes, the command's `ExitCode` field holds the exit status (or -1 if the program was killed by a signal). Each command can run only once. Calling `Run`, `Start`, `Output`, or `CombinedOutput` on a used command panics, even if the first attempt failed.
 
 --- configuring | Working directory and environment
 Set fields on the command before running it. `Dir` sets the working directory, and `Env` replaces the environment with a list of `KEY=value` strings; leaving either empty inherits the parent's.
@@ -417,7 +417,7 @@ func main() {
 }
 ```
 @after
-After the process finishes, `ExitCode` holds its exit status, or -1 if a signal ended it; `Signal` then holds the signal number (Linux and macOS only). Waiting again returns the same result. Always call `Wait` eventually, even after `Kill`, to release the process. Keep the `Process` in a variable and call its methods on that variable.
+After the process finishes, `ExitCode` holds its exit status, or -1 if a signal ended it; `Signal` then holds the signal number (Linux and macOS only). Waiting again returns the same result. `Wait`, `Poll`, and `Kill` panic on an uninitialized `Process`. `Kill` returns an error if the process has already finished and been collected. Always call `Wait` eventually, even after `Kill`, to release the process. Keep the `Process` in a variable and call its methods on that variable.
 
 --- limits | Limitations
 Captured output is collected in temporary files, so commands that produce a lot of output can't deadlock, but there is no size limit. A started process can't have its output captured, and there are no pipes between processes or timeouts; use `Poll` and `Kill` to stop a command that runs too long. `os/exec` works on Linux, macOS, and Windows, but not on WebAssembly.
@@ -500,7 +500,7 @@ func main() {
 `http.Post(url, contentType, body)` sends a POST request with the given body.
 
 --- client | Clients and timeouts
-For control over requests, declare an `http.Client` and set its fields; the zero value works. `Timeout` is a time limit in nanoseconds for the whole request, from connecting to reading the last byte, so use the units from the `time` package. Zero means no limit. `MaxResponseBytes` caps the response size (16 MiB by default).
+For control over requests, declare an `http.Client` and set its fields; the zero value works. `Timeout` is a time limit in nanoseconds for the whole request, from connecting to reading the last byte, so use the units from the `time` package. Zero means no limit. A negative `Timeout` panics when the client sends a request. `MaxResponseBytes` caps the response size (16 MiB by default).
 ```code
 // check: skip
 package main;

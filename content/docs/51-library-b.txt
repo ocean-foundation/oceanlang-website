@@ -11,7 +11,7 @@ Function | Result
 `term.GetSize(file)` | `Result<term.Size>`: the terminal's `Width` in columns and `Height` in rows
 `term.ReadPassword(file)` | `Result<string>`: one line of input read without echoing it
 `term.MakeRaw(file)` | `Result<bool>`: save the current settings and switch to raw mode
-`term.Restore(file)` | `Result<bool>`: restore the settings saved by `MakeRaw`
+`term.Restore(file)` | `Result<bool>`: restore the settings saved by `MakeRaw`. A closed file or missing saved settings causes a panic. Native restoration failures return errors.
 
 --- example | Example
 ```code
@@ -120,7 +120,7 @@ func main() {
 `Run` returns the final model as a `Result<tui.Model>`; assert it back to your type, as in `final.(counter)`, if you need its state.
 
 --- program | Programs and options
-`tui.NewProgram(model, options)` creates a program, and `program.Run()` takes over the terminal until a quit message arrives, then restores it. Keep the program in one variable and don't copy it. `program.Send(message)` delivers a message from any thread, and `program.Quit()` asks it to stop.
+`tui.NewProgram(model, options)` creates a program, and `program.Run()` takes over the terminal until a quit message arrives, then restores it. A second `Run` call panics, even if the first is still running. Keep the program in one variable and don't copy it. `program.Send(message)` delivers a message from any thread, and `program.Quit()` asks it to stop.
 @table
 Option | Effect
 `AltScreen: true` | Draw on the terminal's alternate screen and restore the previous contents on exit

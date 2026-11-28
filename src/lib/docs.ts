@@ -2209,7 +2209,7 @@ export const docs: Doc[] = [
       {
         "id": "formatting",
         "title": "Formatting with placeholders",
-        "text": "`io.Printf` and `io.Printfln` take a format string in which each `{}` is replaced by the next argument, printed as `io.Print` would print it. `Printfln` adds a newline. To include a literal `{` before a `}`, escape it with a backslash, written `\"\\\\{}\"` in an Ocean string. There are no width or precision specifiers.\n\n`io.Sprint` and `io.Sprintf` return the text instead of printing it. Because a format string can have the wrong number of placeholders, `Sprintf` returns a `Result<string>`.",
+        "text": "`io.Printf` and `io.Printfln` take a format string in which each `{}` is replaced by the next argument, printed as `io.Print` would print it. `Printfln` adds a newline. To include a literal `{` before a `}`, escape it with a backslash, written `\"\\\\{}\"` in an Ocean string. There are no width or precision specifiers.\n\n`io.Sprint` and `io.Sprintf` return the text instead of printing it. `Sprintf` returns a `Result<string>`. `Sprintf`, `Printf`, and `Printfln` panic when the number of arguments does not match the number of placeholders.",
         "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    label := io.Sprintf(\"{} apples cost {}\", 3, 1.5).unwrap();\n    io.Println(label);\n}",
         "note": ""
       },
@@ -2223,14 +2223,14 @@ export const docs: Doc[] = [
       {
         "id": "stdin",
         "title": "Reading from standard input",
-        "text": "`io.Scanln()` reads one line from standard input, without the trailing newline. `io.Scan()` reads one word: it stops at any whitespace. Both return a `Result<string>`. At the end of input they succeed with an empty string. A carriage return before the newline is kept, so strip it yourself if you process Windows-style input.",
+        "text": "`io.Scanln()` reads one line from standard input, without the trailing newline. `io.Scan()` reads one word: it stops at any whitespace. Both return a `Result<string>`. An unavailable or closed standard input returns an error. At the end of input they succeed with an empty string. A carriage return before the newline is kept, so strip it yourself if you process Windows-style input.",
         "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    io.Print(\"What is your name? \");\n    name := io.Scanln().unwrap();\n    io.Println(\"Hello, \", name, \"!\");\n}",
         "note": ""
       },
       {
         "id": "scanner",
         "title": "Scanners",
-        "text": "For files, or for more control, create a scanner with `io.NewScanner(file)`, passing an `os.File` opened for reading in text mode. A scanner buffers its input; use one scanner per file and don't mix it with direct reads on the same file.",
+        "text": "For files, or for more control, create a scanner with `io.NewScanner(file)`, passing an `os.File` opened for reading in text mode. Scanner methods panic if the scanner is uninitialized or its source file has been closed. A scanner buffers its input. Use one scanner per file and avoid mixing it with direct reads on the same file.",
         "code": "package main;\n\nimport \"io\";\nimport \"os\";\n\nfunc main() {\n    file := os.Open(\"notes.txt\", os.FileMode.Read).unwrap();\n    defer file.Close();\n    scanner := io.NewScanner(file);\n    for (scanner.HasNextln().unwrap()) {\n        io.Println(\"> \", scanner.Scanln().unwrap());\n    }\n}",
         "note": "",
         "after": "The `HasNext` methods only look at data that is already available and never wait for more. That makes them ideal for files. On a terminal or pipe they may return `false` simply because the user hasn't typed anything yet.",
@@ -2289,7 +2289,7 @@ export const docs: Doc[] = [
       {
         "id": "opening",
         "title": "Opening files",
-        "text": "`os.Open(path, mode)` opens a file and returns a `Result<os.File>`. The mode chooses what you can do with the file. Text and binary modes differ only in what you may do with them: a scanner can only read text-mode files.",
+        "text": "`os.Open(path, mode)` opens a file and returns a `Result<os.File>`. The mode chooses what you can do with the file. An invalid mode panics. Text and binary modes differ only in what you may do with them: a scanner can only read text-mode files.",
         "code": "",
         "note": "",
         "after": "`os.Stdin()`, `os.Stdout()`, and `os.Stderr()` return the standard streams as files. Copies of an `os.File` value refer to the same open file and share its position. Close a file with `Close()` when you are done; closing twice is harmless.",
@@ -2339,7 +2339,7 @@ export const docs: Doc[] = [
         "text": "For line- or word-based reading, wrap a file in an `io.Scanner`. For raw bytes, use the file's own read methods.",
         "code": "",
         "note": "",
-        "after": "To turn bytes into a string, slice them into a dynamic array and cast: `text := file.Readall().unwrap()[:] -> string;`.\n\n`IsOpen()`, `CanRead()`, `CanWrite()`, and `IsBinary()` describe a file. `Close()` and `Setpos()` panic if the operating system reports a failure; every other method reports problems through its `Result`. Reading again after the end of file has been reported panics.",
+        "after": "To turn bytes into a string, slice them into a dynamic array and cast: `text := file.Readall().unwrap()[:] -> string;`.\n\n`IsOpen()`, `CanRead()`, `CanWrite()`, and `IsBinary()` describe a file. `Read`, `Readn`, `Readchunk`, `Readend`, `Readall`, and `PollRead` panic if the file is closed or lacks read access. `Write` panics if the file is closed or lacks write access. `Size` panics if the file is closed. These methods return errors for operating-system failures. `Close()` and `Setpos()` panic if the operating system reports a failure. Calling `Read` again after it reports EOF also panics.",
         "table": {
           "headers": [
             "Method",
@@ -2571,7 +2571,7 @@ export const docs: Doc[] = [
         "text": "`exec.Command(name, args...)` describes a program to run. The arguments are passed to it directly; no shell is involved, so spaces and quotes in arguments need no escaping. The name is looked up on `PATH` unless it contains a path. Then run it in one of three ways:",
         "code": "package main;\n\nimport \"io\";\nimport \"os/exec\";\n\nfunc main() {\n    command := exec.Command(\"echo\", \"hello\", \"world\");\n    io.Print(command.Output().unwrap());\n}",
         "note": "",
-        "after": "A nonzero exit status counts as an error, so `unwrap()` panics if the program fails. After it finishes, the command's `ExitCode` field holds the exit status (or -1 if the program was killed by a signal). Each command can run only once.",
+        "after": "A nonzero exit status counts as an error, so `unwrap()` panics if the program fails. After it finishes, the command's `ExitCode` field holds the exit status (or -1 if the program was killed by a signal). Each command can run only once. Calling `Run`, `Start`, `Output`, or `CombinedOutput` on a used command panics, even if the first attempt failed.",
         "table": {
           "headers": [
             "Method",
@@ -2620,7 +2620,7 @@ export const docs: Doc[] = [
         "text": "`command.Start()` starts the program without waiting for it and returns a `Result<exec.Process>`. The program shares the parent's output streams. Call `Wait()` on the process to wait for it to finish; like `Run`, it returns an error when the program fails. `Poll()` reports whether it has finished without waiting, and `Kill()` ends it immediately.",
         "code": "package main;\n\nimport \"io\";\nimport \"os/exec\";\nimport \"time\";\n\nfunc main() {\n    command := exec.Command(\"sleep\", \"10\");\n    process := command.Start().unwrap();\n    io.Println(\"started process \", process.Pid);\n    time.Sleep(100 * time.Millisecond);\n    if (!process.Poll().unwrap()) process.Kill().unwrap();\n    process.Wait();\n    io.Println(\"exit code \", process.ExitCode, \", signal \", process.Signal);\n}",
         "note": "",
-        "after": "After the process finishes, `ExitCode` holds its exit status, or -1 if a signal ended it; `Signal` then holds the signal number (Linux and macOS only). Waiting again returns the same result. Always call `Wait` eventually, even after `Kill`, to release the process. Keep the `Process` in a variable and call its methods on that variable."
+        "after": "After the process finishes, `ExitCode` holds its exit status, or -1 if a signal ended it; `Signal` then holds the signal number (Linux and macOS only). Waiting again returns the same result. `Wait`, `Poll`, and `Kill` panic on an uninitialized `Process`. `Kill` returns an error if the process has already finished and been collected. Always call `Wait` eventually, even after `Kill`, to release the process. Keep the `Process` in a variable and call its methods on that variable."
       },
       {
         "id": "limits",
@@ -2684,7 +2684,7 @@ export const docs: Doc[] = [
       {
         "id": "client",
         "title": "Clients and timeouts",
-        "text": "For control over requests, declare an `http.Client` and set its fields; the zero value works. `Timeout` is a time limit in nanoseconds for the whole request, from connecting to reading the last byte, so use the units from the `time` package. Zero means no limit. `MaxResponseBytes` caps the response size (16 MiB by default).",
+        "text": "For control over requests, declare an `http.Client` and set its fields; the zero value works. `Timeout` is a time limit in nanoseconds for the whole request, from connecting to reading the last byte, so use the units from the `time` package. Zero means no limit. A negative `Timeout` panics when the client sends a request. `MaxResponseBytes` caps the response size (16 MiB by default).",
         "code": "package main;\n\nimport \"io\";\nimport \"net/http\";\nimport \"time\";\n\nfunc main() {\n    client: http.Client;\n    client.Timeout = 5 * time.Second;\n    request := http.NewRequest(\"POST\", \"https://example.com/items\", \"{\\\"name\\\": \\\"rope\\\"}\").unwrap();\n    request.Header.Set(\"Content-Type\", \"application/json\");\n    response := client.Do(request).unwrap();\n    io.Println(response.Status);\n}",
         "note": "",
         "after": "`http.NewRequest(method, url, body)` builds a request; an empty method means GET. `client.Do(request)` sends it, and `client.Get` and `client.Post` are shortcuts. A timed-out request fails with the error `http: timeout exceeded`."
@@ -2755,7 +2755,7 @@ export const docs: Doc[] = [
             ],
             [
               "`term.Restore(file)`",
-              "`Result<bool>`: restore the settings saved by `MakeRaw`"
+              "`Result<bool>`: restore the settings saved by `MakeRaw`. A closed file or missing saved settings causes a panic. Native restoration failures return errors."
             ]
           ]
         }
@@ -2802,7 +2802,7 @@ export const docs: Doc[] = [
       {
         "id": "program",
         "title": "Programs and options",
-        "text": "`tui.NewProgram(model, options)` creates a program, and `program.Run()` takes over the terminal until a quit message arrives, then restores it. Keep the program in one variable and don't copy it. `program.Send(message)` delivers a message from any thread, and `program.Quit()` asks it to stop.",
+        "text": "`tui.NewProgram(model, options)` creates a program, and `program.Run()` takes over the terminal until a quit message arrives, then restores it. A second `Run` call panics, even if the first is still running. Keep the program in one variable and don't copy it. `program.Send(message)` delivers a message from any thread, and `program.Quit()` asks it to stop.",
         "code": "",
         "note": "",
         "after": "Without `AltScreen`, the view is drawn inline, starting at the current line. Only redrawn lines are repainted. While `Run` is active, don't read standard input or print to standard output elsewhere: return everything through `View`.",
@@ -3188,10 +3188,10 @@ export const docs: Doc[] = [
       {
         "id": "integers",
         "title": "Integers and text",
-        "text": "`strconv.Itoa(n)` formats an integer in base 10 and `strconv.Atoi(text)` parses one. `FormatInt(n, base)` and `FormatUint(n, base)` format in any base from 2 to 36, and `ParseInt(text, base)` and `ParseUint(text, base)` parse them. Parsing returns a `Result`: text that isn't a valid number in that base, or doesn't fit in 64 bits, is an error rather than a panic.",
+        "text": "`strconv.Itoa(n)` formats an integer in base 10 and `strconv.Atoi(text)` parses one. `FormatInt(n, base)` and `FormatUint(n, base)` format in any base from 2 to 36, and `ParseInt(text, base)` and `ParseUint(text, base)` parse them. Parsing returns an error `Result` for text that is invalid in that base or represents a number outside the 64-bit range.",
         "code": "package main;\n\nimport \"io\";\nimport \"strconv\";\n\nfunc main() {\n    io.Println(strconv.FormatInt(255, 16), \" \", strconv.FormatInt(255, 2), \" \", strconv.ParseInt(\"FF\", 16).unwrap());\n    io.Println(strconv.Atoi(\"12 apples\").error());\n}",
         "note": "",
-        "after": "Parsing accepts an optional `+` or `-` (not for `ParseUint`) followed by digits; letters above 9 can be either case. Prefixes such as `0x`, digit separators, and spaces are rejected. An invalid base panics in the format functions and is an error in the parse functions. `ParseBool` accepts `true` and `false`, and `FormatBool` produces them."
+        "after": "Parsing accepts an optional `+` or `-` (not for `ParseUint`) followed by digits; letters above 9 can be either case. Prefixes such as `0x`, digit separators, and spaces are rejected. Both formatting and parsing panic if the supplied base is outside 2–36. `ParseBool` accepts `true` and `false`, and `FormatBool` produces them."
       },
       {
         "id": "quoting",
