@@ -1,0 +1,46 @@
+=== v0.3.0
+### Callback rework
+This update reworks closures so that they now own their heap storage (their captured variables) and are copied when passed between functions.
+A closure still shares variables in a couple cases: when the closure is stored in a local variable that doesn't outlive the shared variable,
+the closure is deferred, or the closure is called immediately. If the closure is in a wider scope than the variables it captures then the
+variables are copied and therefore the closure can't modify the outer variables, only their copies.
+
+For example:
+```ocean
+func a() {
+    {
+        x := 2;
+        defer func() { x++; io.Println("deferred x =", x); }();
+        x = 10;
+    }
+    io.Println("block ended");
+}
+```
+In this case, the deferred closure shares x even though it runs after x's scope ends. Therefore, this example prints 11.
+
+For more info, check the docs or the language spec.
+
+### `extern func`
+You can now declare a function with `extern func` instead of `func`, like so:
+```ocean
+extern func c(x i32) i32 {
+	return 2 * x;
+}
+```
+`c()` will now be called exactly `c` in the compiled file, rather than its normal Ocean name like `ocean.__pkg0_c`. This allows the program to be used as a
+library from C files. Additionally, `extern func`s use C's calling convention instead of Ocean's, so to call an `extern func` from Ocean you need to use
+extern.c() instead of just c(). Idiomatic way to use this is to use it to wrap your Ocean functions. For example, you have an Ocean function like Behavior()
+that implements your behavior (and can be called normally from Ocean code) and then you would wrap it with an `extern func` called behavior() like so:
+```ocean
+extern func behavior(x i32, y f32) buffer<i8> { // buffer<i8> represents a C string here
+	return Behavior(x, y);
+}
+```
+
+### Other misc notes:
+- Bug fix: C externs returning bool or integers narrower than 32 bits failed to compile in v0.2.x. This is fixed now.
+- Libraries: a library with extern funcs now initializes its globals at load time, before the C program's main runs. Library builds never initialized globals before.
+- WebAssembly: extern funcs are exported from the module.
+- Name and argument rules: names that clash with C or runtime symbols are rejected, and extern calls no longer accept a multi-value call as their arguments.
+- LSP: typing extern. now completes extern functions.
+- Scopes: from the callback-rework PR, each switch/type-switch/match clause and each initializer now gets its own scope.
