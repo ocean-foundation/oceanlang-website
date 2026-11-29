@@ -254,12 +254,14 @@ import "sync";
 func main() {
     total := 0;
     lock: sync.Mutex;
+    totalp := &total;
+    lockp := &lock;
     ids := make([]int);
     for (i := 0; i < 4; i++) {
         ids.append(threads.Spawn(func() {
-            lock.Lock();
-            defer lock.Unlock();
-            total += 1;
+            lockp.Lock();
+            defer lockp.Unlock();
+            *totalp += 1;
         }));
     }
     for (_, id := range ids) {
@@ -269,7 +271,7 @@ func main() {
 }
 ```
 @after
-Closures share the variables they capture, so threads that modify the same variable must coordinate, here with a `sync.Mutex`. When `main` returns, the program waits for every thread still running before it exits.
+`threads.Spawn` gives the new thread its own copy of the closure, including copies of the variables it captured, and releases them when the thread finishes. To share a variable between threads, capture a pointer to it, as `totalp` and `lockp` do here. The variable must outlive the threads that use it, so await them before it goes out of scope. Threads that modify the same variable must also coordinate, here with a `sync.Mutex`. When `main` returns, the program waits for every thread still running before it exits.
 
 --- control | Pausing, stopping, and killing
 @table
@@ -309,13 +311,16 @@ func main() {
     group: sync.WaitGroup;
     lock: sync.Mutex;
     finished := 0;
+    groupp := &group;
+    lockp := &lock;
+    finishedp := &finished;
     for (i := 0; i < 3; i++) {
         group.Add(1);
         threads.Spawn(func() {
-            defer group.Done();
-            lock.Lock();
-            defer lock.Unlock();
-            finished++;
+            defer groupp.Done();
+            lockp.Lock();
+            defer lockp.Unlock();
+            *finishedp += 1;
         });
     }
     group.Wait();
@@ -324,7 +329,7 @@ func main() {
 ```
 
 --- rules | Using them correctly
-Both types work as soon as they are declared; no initialization is needed. Their methods use pointer receivers, and they must stay at a fixed location: never copy a mutex or wait group after you start using it, and pass it to functions as a pointer. A wait group can be reused only after every earlier `Wait` call has returned.
+Both types work as soon as they are declared; no initialization is needed. Their methods use pointer receivers, and they must stay at a fixed location: never copy a mutex or wait group after you start using it, and pass it to functions as a pointer. A closure given to `threads.Spawn` copies what it captures, so capture a pointer to the mutex or wait group rather than the object itself. A wait group can be reused only after every earlier `Wait` call has returned.
 
 Both `Mutex` and `WaitGroup` provide `Destroy()` and `Close()` to release their native resources explicitly once all threads have finished using the object. Calling `Destroy()` or `Close()` more than once, or calling any other method on a closed object, panics. Process shutdown cleans up any objects that are still open.
 

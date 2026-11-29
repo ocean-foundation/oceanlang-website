@@ -413,7 +413,7 @@ Ocean has no garbage collector. Instead, every variable owns its value outright.
 
 This is why assignment, argument passing, and returns copy: if two variables shared the same storage, it would be unclear which one should free it. A copy is fully independent, including all the data nested inside it.
 
-There is one exception: variables captured by closures are kept alive until the program exits, so that closures can always use them.
+Function values follow the same rules. A closure that leaves the function that created it owns copies of the variables it captured, and that storage is released with the function value. Variables captured by a closure that stays local are ordinary locals, released at the end of their block (or, in a function that contains `defer`, when the function returns). See the closures section of the functions page.
 
 --- pointers | Pointers
 A pointer holds the address of a value. `&x` takes the address of `x`, giving a `*T` (pointer to `T`). `*p` reaches the value it points at, for reading or writing. Field access works directly through a pointer to a struct: `p.name` means `(*p).name`.

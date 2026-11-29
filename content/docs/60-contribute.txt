@@ -129,10 +129,10 @@ A callout.
 Groups must be one of the groups listed in the script. Markdown other than inline code is shown literally, so use `@links` rather than Markdown link syntax.
 
 --- examples | Verify the examples
-`scripts/check_docs.py` compiles every complete Ocean example (any example containing a `package` declaration) with `ocean check`. It uses the `ocean` on your `PATH`, or the compiler named by the `OCEAN` environment variable, and the usual `OCEAN_SRC` setting to choose the library. Lines that control the checker are removed from the published page: `// check: run` runs the example instead of only checking it, each `// expect: TEXT` line gives one expected line of output, `// check: skip` excludes an example that needs input or a network, and `// file: path` splits an example into several files.
+`scripts/check_docs.py` compiles every complete Ocean example (any example containing a `package` declaration) with `ocean check`. It uses the `ocean` on your `PATH`, or the compiler named by the `OCEAN` environment variable, and the usual `OCEAN_SRC` setting to choose the library. The checker runs the compiler from a temporary directory, so give both as absolute paths. Lines that control the checker are removed from the published page: `// check: run` runs the example instead of only checking it, each `// expect: TEXT` line gives one expected line of output, `// check: skip` excludes an example that needs input or a network, and `// file: path` splits an example into several files.
 ```code Terminal
 python3 scripts/check_docs.py content/docs
-OCEAN=../ocean/build/ocean OCEAN_SRC=../ocean-src \
+OCEAN="$PWD/../ocean/build/ocean" OCEAN_SRC="$PWD/../ocean-src" \
   python3 scripts/check_docs.py content/docs language/functions
 ```
 

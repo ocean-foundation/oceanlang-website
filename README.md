@@ -30,8 +30,8 @@ The theme follows the system preference initially; a visitor's explicit choice p
 
 ## Documentation sources
 
-Content is written against the sibling `ocean-c` compiler and `ocean-src` standard library: their READMEs, `skills/ocean/SKILL.md`, the package sources, and behavior observed by running the compiler. Recheck these sources when the compiler or library changes, and don't infer support from parser acceptance alone. Validate examples with:
+Content is written against the sibling `ocean` compiler and `ocean-src` standard library: their READMEs, `skills/ocean/SKILL.md`, the package sources, and behavior observed by running the compiler. Recheck these sources when the compiler or library changes, and don't infer support from parser acceptance alone. Validate examples with:
 
 ```sh
-OCEAN=../ocean-c/build/ocean OCEAN_SRC=../ocean-src python3 scripts/check_docs.py content/docs
+OCEAN="$(which ocean)" OCEAN_SRC="$PWD/../ocean-src" python3 scripts/check_docs.py content/docs
 ```
