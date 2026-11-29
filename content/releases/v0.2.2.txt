@@ -1,0 +1,8 @@
+=== v0.2.2
+This release improves diagnostics, fixes Windows builds, and adds new collection methods.
+
+- Stack traces in standard library packages now show `<stdlib>/path` locations
+- Fixed an incorrect call trace on a panic during `return`
+- Managed Windows targets now pass `--unwindlib=none`
+- Maps gain `keys()` and `values()`; dynamic arrays gain `contains()`
+- Fixed a bug with maps so that they now use all buckets as home buckets

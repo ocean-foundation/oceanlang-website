@@ -18,6 +18,7 @@ npm run dev
 - `scripts/build_docs.py` generates `src/lib/docs.ts` from those files; run `npm run docs` after editing them. Do not edit `docs.ts` by hand.
 - `scripts/check_docs.py` compiles (and, where marked, runs) every complete Ocean example.
 - `src/routes/docs/[...slug]` renders the documentation pages and supplies prerender entries.
+- `content/releases/*.txt` contains one release card per file. The first line is `=== <tag>` (the tag of a release on `ocean-foundation/ocean`), followed by Markdown. Bare `v*` tags are stable releases and `nightly-<date>` tags are nightlies; the page has search and a table of contents. `/releases/` is prerendered: at build time it fetches each release's assets and the commits since the previous release on the same channel from the GitHub API, so rebuild after adding a card or publishing a release. Set `GITHUB_TOKEN` during the build to avoid the unauthenticated rate limit.
 - `src/routes/+page.svelte` contains the home page and switchable code examples.
 - `src/routes/+layout.svelte` supplies navigation, document search, and a keyboard-accessible search dialog.
 - `src/routes/layout.css` contains the responsive ocean-inspired themes.

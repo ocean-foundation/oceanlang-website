@@ -1,0 +1,8 @@
+=== v0.2.1
+This release expands cross-compilation in `ocean target` with macOS SDK support, target sets, and `--force` reinstalls, and tightens diagnostic snippets.
+
+- Cross-compile to macOS from non-macOS hosts using a verified osxcross-style SDK (or `OCEAN_MACOS_SDK`)
+- Added target sets (`--all`, `--native`, `--linux`, `--macos`, `--windows`, and architecture sets) and `ocean target --sets`
+- Added `ocean target --force` to safely reinstall targets and refresh shared host tools
+- Fixed `wasm-js` builds on Linux with bundled host tools and skipped installing targets the system toolchain already supports
+- Diagnostic code snippets are now capped at 80 characters with left and right truncation
