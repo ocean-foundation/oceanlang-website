@@ -36,7 +36,7 @@ ocean run ./tools/report -- -o literal-argument
 ```
 
 --- build | ocean build
-For a `main` package, `ocean build` produces an executable named after the package directory, or the name given with `-o`. For any other package it produces a native library object, `<package>.o`, which can be linked into other programs. If compilation or linking fails, the previous output file is left untouched.
+For a `main` package, `ocean build` produces an executable named after the package directory, or the name given with `-o`. For any other package it produces a native library object, `<package>.o`, which can be linked into other programs; its `extern func` definitions are the functions C code can call (see C interop). If compilation or linking fails, the previous output file is left untouched.
 @table
 Option | Effect
 `-o path` | Choose the output file
@@ -223,6 +223,8 @@ func TestAdd(t *testing.T) {
 @after
 Run the tests with `ocean test` from the package directory. Test files are ignored by `ocean build` and `ocean run`, so test code never ends up in your program.
 
+Test files can define `extern func`s for code under test to call, but an `extern func` is never a test: one shaped like a test, `extern func TestX(t *testing.T)`, is an error.
+
 A test file that declares the same package as the code can use its private names. A test file that declares `package arithmetic_test;` instead is an external test: it must import the package and can only use what it exports, which is a good way to test the public API. Both kinds can sit in the same directory.
 
 --- t-methods | Reporting results
@@ -316,7 +318,7 @@ desc: Connect your editor to Ocean's language server for diagnostics, completion
 --- server | The language server
 `ocean check --lsp` runs a Language Server Protocol server over standard input and output. Any editor with a generic LSP client can use it: configure the command `ocean` with the arguments `check` and `--lsp`, for files ending in `.oc`.
 
-It provides diagnostics as you type (including for unsaved files), hover with resolved types, go to definition and find references across files and packages, rename, and completion of local names, fields, methods, enum variants, and package members. Completing the name of a package you haven't imported yet adds the import for you.
+It provides diagnostics as you type (including for unsaved files), hover with resolved types, go to definition and find references across files and packages, rename, and completion of local names, fields, methods, enum variants, and package members. After `extern.`, it completes the file's `extern` declarations and the package's `extern func`s, and it leaves `extern func`s out of bare-name completion, since they can only be called with `extern.`. Completing the name of a package you haven't imported yet adds the import for you.
 
 --- limits | What the editor checks
 To stay fast, the language server stops after type checking: it does not generate code or link. Some problems, such as an unsupported feature in code generation or a missing C library, therefore only show up with `ocean check` or a build. Editor analysis also recovers from errors so that the rest of a file stays usable, while command-line builds are strict.
@@ -401,7 +403,7 @@ OCOS=js OCARCH=wasm ocean build . -o main.wasm
 This produces a `wasm32-unknown-unknown` module. Install the managed WebAssembly toolchain (Clang and `wasm-ld`) with `ocean target wasm-js`, then load the compiled `.wasm` file in a WebAssembly host to execute it.
 
 --- host | What the host provides
-The module exports `main`. Functions it cannot resolve itself, such as memory allocation and other runtime support, are imported from the `env` module, and the JavaScript host must supply them. No JavaScript adapter is included. Ocean's integers remain 64-bit, while pointers are 32-bit.
+The module exports `main`, and every `extern func` under its own name. Functions it cannot resolve itself, such as memory allocation and other runtime support, are imported from the `env` module, and the JavaScript host must supply them. No JavaScript adapter is included. Ocean's integers remain 64-bit, while pointers are 32-bit.
 
 --- library | The standard library on WebAssembly
 Much of the standard library talks to the operating system through native system calls, and those parts have no WebAssembly implementation yet: output from `io` does not work, and importing `threads`, `sync`, or `term/tui` fails to compile. `net/http` compiles, but needs a transport supplied by the host. `time.Monotonic` imports `env.ocean_time_monotonic_ns`, which must return monotonic nanoseconds as a 64-bit integer (a BigInt in JavaScript), and `time.Now` imports `env.ocean_time_now_ns`, which must return nanoseconds since 1970 in the same way. The `os` file-system and environment functions return errors, and `os/signal` reports no signals. Packages that only compute, such as `strings`, `strconv`, `sort`, `unicode`, `path`, `math`, and `encoding/json`, work as they do natively.

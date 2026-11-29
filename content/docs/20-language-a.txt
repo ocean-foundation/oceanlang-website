@@ -4,7 +4,7 @@ title: Syntax basics
 desc: How an Ocean source file is laid out: packages, declarations, statements, comments, names, and literals.
 
 --- file-layout | The shape of a source file
-An Ocean source file has three parts, in this order: a package declaration, any imports, and then top-level declarations. Top-level declarations are functions, global variables, and type declarations (`struct`, `enum`, `interface`, and `type`), plus `extern` declarations for C functions.
+An Ocean source file has three parts, in this order: a package declaration, any imports, and then top-level declarations. Top-level declarations are functions, global variables, and type declarations (`struct`, `enum`, `interface`, and `type`), plus `extern` declarations for C functions and `extern func` definitions that export Ocean functions to C (see C interop).
 ```code
 // check: run
 // expect: 6

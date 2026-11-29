@@ -528,7 +528,7 @@ The mem package -> /docs/library/mem/
 === language/c-interop
 group: Language guide
 title: C interop
-desc: Call functions from C libraries with extern declarations, and pass data across the boundary safely.
+desc: Call functions from C libraries with extern declarations, export Ocean functions to C with extern func, and pass data across the boundary safely.
 
 --- extern | Declaring C functions
 An `extern` declaration describes a function provided by a C library or the C runtime. It uses C's order: the result type, the name, and the parameters with their types first and optional names after. Use Ocean's type names, `void` for "no result", and `()` or `(void)` for no parameters. The linker resolves the function when the program is built.
@@ -584,7 +584,7 @@ func main() {
 }
 ```
 @after
-Structs can be shared with C through pointers. Passing or returning a struct by value across `extern` is not supported. Ocean function values cannot be used as C callback pointers.
+Structs can be shared with C through pointers. Passing or returning a struct by value across `extern` is not supported. Ocean function values cannot be used as C callback pointers, and neither can `extern func`s: Ocean code cannot take their address.
 
 --- variadic | C variadic functions
 End the parameter list with `...` to declare a variadic C function such as `printf`. Extra arguments are passed with their Ocean types, except that booleans and small integers are widened to C `int` and floats are passed as `double`, following C's rules. An Ocean `...any` parameter can be forwarded straight into a C variadic call.
@@ -601,6 +601,74 @@ func main() {
 ```
 @after
 Variadic C calls go through libffi, which Ocean links automatically for programs that use them.
+
+--- extern-func | Exporting Ocean functions to C
+Ocean names its functions internally (a function `double` in a package becomes a symbol like `ocean.__pkg0_double`) and passes them a hidden first argument, so C cannot call them directly. An `extern func` is an Ocean function compiled under its exact name with the C calling convention: `extern func double(...)` produces a C symbol called `double` that any C code can declare and call.
+
+An `extern func` uses the C calling convention, so Ocean code calls it the same way it calls C: with the `extern.` prefix, even inside its own package (where no `extern` declaration is needed). Calling it by its bare name, or using it as a function value, is an error, so every C-convention call is visible in the source.
+```code
+// check: run
+// expect: 2.50 42 84
+package main;
+
+import "io";
+
+// The behavior lives in an ordinary Ocean function that other packages and tests can use.
+func Behavior(x, y i32) i32 {
+    return x + y;
+}
+
+// Thin wrappers export it to C under these exact names.
+extern func half(arg i32) float {
+    return arg->float / 2;
+}
+
+extern func double(x i32) i32 {
+    return Behavior(x, x);
+}
+
+func main() {
+    io.Println(extern.half(5), extern.double(21), extern.double(extern.double(21)));
+}
+```
+@after
+The idiomatic style is the one above: keep the behavior in a normal Ocean function and make the `extern func` a thin layer that adapts it to C. `extern func`s are never visible to other packages, even when capitalized; another package can only reach one through its C symbol, with a matching `extern` declaration such as `extern i32 double(i32 x);`.
+
+--- extern-func-rules | What can cross the boundary
+Only values C understands can cross the boundary. An `extern func` takes and returns C scalars, has at most one result, and cannot be a method, generic, or variadic. Booleans and integers narrower than 32 bits are extended the way C expects.
+@table
+Allowed | Not allowed
+`bool`, `float`, `f32` | `string` (pass a `buffer<i8>` instead)
+`i8` … `int`, `u8` … `uint` (8, 16, 32, or 64 bits) | arrays, maps, structs, enums
+pointers, including `*void` | interfaces and function values
+unsized `buffer<T>` (received as a C pointer) | more than one result
+
+--- extern-func-names | Naming extern funcs
+The name of an `extern func` is a global C symbol, so the compiler rejects names that would clash. Those are another `extern func` with the same name, `main` and `init`, names starting with `oc_` or `ocean_` (the Ocean runtime's), names C reserves (starting with `__`, or with `_` and a capital letter), and C functions that the compiler, the runtime, or a standard package you use relies on, such as `exit`, `memcpy`, `malloc`, `free`, `getenv`, and `write`.
+@note
+The compiler cannot see other C code linked into your program. If another object file defines the same symbol, linking fails, but a function of the same name in a shared library (including the C library) is silently replaced for the whole program. Choose distinctive names, for example with a library prefix.
+
+--- ocean-library | Calling an Ocean library from C
+Any package that is not `main` builds into a library object with `ocean build -o mathlib.a`. Its `extern func`s are the library's C entry points, and the library initializes its global variables automatically when it is loaded, before the C program's `main` starts. Link the object into a C program like any other.
+```code
+package mathlib;
+
+offset := 100;
+
+func Behavior(x, y i32) i32 {
+    return x + y + offset->i32;
+}
+
+extern func mathlib_add(x, y i32) i32 {
+    return Behavior(x, y);
+}
+```
+@after
+From C, declare the function and link the object: `int mathlib_add(int, int);` followed by `clang main.c mathlib.a -o app`. Calling `mathlib_add(1, 2)` returns `103`, showing that the global was initialized. On WebAssembly, each `extern func` is also exported from the module under its name.
+
+A library called from C has no Ocean `main`, and this has some consequences. Initialization runs from a load-time constructor and `extern func`s don't check it, so a C constructor that calls into the library can run first and see globals that still hold their zero values: call into Ocean from `main` or later. `os.Args()` is empty. Calling `threads.Return()` from an `extern func` running on the C program's main thread ends the whole process. The thread that loads the library is the one the threads runtime treats as the main thread. On ELF platforms (such as Linux), an `extern func` in an executable is only visible to shared objects loaded at run time (for example through `dlsym`) if the executable is linked with `-rdynamic`.
+@note
+Only one Ocean library can currently be linked into a C program: each library contains its own copy of the Ocean runtime, and the copies' symbols clash at link time.
 
 --- linking | Linking libraries
 Functions from the C standard library are available automatically. For other libraries, the compiler links what the standard library needs (for example libcurl for `net/http`), but does not yet accept extra linker flags on the command line. If you emit LLVM IR with `--emit-llvm` and link it yourself with Clang, add the libraries your program uses, such as `-lffi`.

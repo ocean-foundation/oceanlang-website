@@ -144,7 +144,7 @@ export const docs: Doc[] = [
       {
         "id": "file-layout",
         "title": "The shape of a source file",
-        "text": "An Ocean source file has three parts, in this order: a package declaration, any imports, and then top-level declarations. Top-level declarations are functions, global variables, and type declarations (`struct`, `enum`, `interface`, and `type`), plus `extern` declarations for C functions.",
+        "text": "An Ocean source file has three parts, in this order: a package declaration, any imports, and then top-level declarations. Top-level declarations are functions, global variables, and type declarations (`struct`, `enum`, `interface`, and `type`), plus `extern` declarations for C functions and `extern func` definitions that export Ocean functions to C (see C interop).",
         "code": "package main;\n\nimport \"io\";\n\ntotal := 0;\n\nfunc add(amount int) {\n    total += amount;\n}\n\nfunc main() {\n    add(2);\n    add(4);\n    io.Println(total);\n}",
         "note": "",
         "after": "Declarations can appear in any order. A function can call another function that is declared further down the file, or in a different file of the same package, without any forward declaration."
@@ -1381,7 +1381,7 @@ export const docs: Doc[] = [
     "slug": "language/c-interop",
     "group": "Language guide",
     "title": "C interop",
-    "description": "Call functions from C libraries with extern declarations, and pass data across the boundary safely.",
+    "description": "Call functions from C libraries with extern declarations, export Ocean functions to C with extern func, and pass data across the boundary safely.",
     "sections": [
       {
         "id": "extern",
@@ -1442,7 +1442,7 @@ export const docs: Doc[] = [
         "text": "Any typed pointer converts automatically to `*void`. Converting back requires a cast, written with parentheses because the target type is more than one word: `raw -> (*int)`.",
         "code": "package main;\n\nimport \"io\";\n\nextern *void malloc(int bytes);\nextern void free(*void memory);\n\nfunc main() {\n    raw := extern.malloc(sizeof(int));\n    if ((raw -> int) == 0) panic \"allocation failed\";\n    number := raw -> (*int);\n    *number = 42;\n    io.Println(*number);\n    extern.free(number);\n}",
         "note": "",
-        "after": "Structs can be shared with C through pointers. Passing or returning a struct by value across `extern` is not supported. Ocean function values cannot be used as C callback pointers."
+        "after": "Structs can be shared with C through pointers. Passing or returning a struct by value across `extern` is not supported. Ocean function values cannot be used as C callback pointers, and neither can `extern func`s: Ocean code cannot take their address."
       },
       {
         "id": "variadic",
@@ -1451,6 +1451,60 @@ export const docs: Doc[] = [
         "code": "package main;\n\nextern i32 printf(buffer<i8> format, ...);\n\nfunc main() {\n    extern.printf(\"%d %.1f %s\\n\\0\".data, 7 -> i32, 2.5, \"ok\\0\".data);\n}",
         "note": "",
         "after": "Variadic C calls go through libffi, which Ocean links automatically for programs that use them."
+      },
+      {
+        "id": "extern-func",
+        "title": "Exporting Ocean functions to C",
+        "text": "Ocean names its functions internally (a function `double` in a package becomes a symbol like `ocean.__pkg0_double`) and passes them a hidden first argument, so C cannot call them directly. An `extern func` is an Ocean function compiled under its exact name with the C calling convention: `extern func double(...)` produces a C symbol called `double` that any C code can declare and call.\n\nAn `extern func` uses the C calling convention, so Ocean code calls it the same way it calls C: with the `extern.` prefix, even inside its own package (where no `extern` declaration is needed). Calling it by its bare name, or using it as a function value, is an error, so every C-convention call is visible in the source.",
+        "code": "package main;\n\nimport \"io\";\n\n// The behavior lives in an ordinary Ocean function that other packages and tests can use.\nfunc Behavior(x, y i32) i32 {\n    return x + y;\n}\n\n// Thin wrappers export it to C under these exact names.\nextern func half(arg i32) float {\n    return arg->float / 2;\n}\n\nextern func double(x i32) i32 {\n    return Behavior(x, x);\n}\n\nfunc main() {\n    io.Println(extern.half(5), extern.double(21), extern.double(extern.double(21)));\n}",
+        "note": "",
+        "after": "The idiomatic style is the one above: keep the behavior in a normal Ocean function and make the `extern func` a thin layer that adapts it to C. `extern func`s are never visible to other packages, even when capitalized; another package can only reach one through its C symbol, with a matching `extern` declaration such as `extern i32 double(i32 x);`."
+      },
+      {
+        "id": "extern-func-rules",
+        "title": "What can cross the boundary",
+        "text": "Only values C understands can cross the boundary. An `extern func` takes and returns C scalars, has at most one result, and cannot be a method, generic, or variadic. Booleans and integers narrower than 32 bits are extended the way C expects.",
+        "code": "",
+        "note": "",
+        "table": {
+          "headers": [
+            "Allowed",
+            "Not allowed"
+          ],
+          "rows": [
+            [
+              "`bool`, `float`, `f32`",
+              "`string` (pass a `buffer<i8>` instead)"
+            ],
+            [
+              "`i8` … `int`, `u8` … `uint` (8, 16, 32, or 64 bits)",
+              "arrays, maps, structs, enums"
+            ],
+            [
+              "pointers, including `*void`",
+              "interfaces and function values"
+            ],
+            [
+              "unsized `buffer<T>` (received as a C pointer)",
+              "more than one result"
+            ]
+          ]
+        }
+      },
+      {
+        "id": "extern-func-names",
+        "title": "Naming extern funcs",
+        "text": "The name of an `extern func` is a global C symbol, so the compiler rejects names that would clash. Those are another `extern func` with the same name, `main` and `init`, names starting with `oc_` or `ocean_` (the Ocean runtime's), names C reserves (starting with `__`, or with `_` and a capital letter), and C functions that the compiler, the runtime, or a standard package you use relies on, such as `exit`, `memcpy`, `malloc`, `free`, `getenv`, and `write`.",
+        "code": "",
+        "note": "The compiler cannot see other C code linked into your program. If another object file defines the same symbol, linking fails, but a function of the same name in a shared library (including the C library) is silently replaced for the whole program. Choose distinctive names, for example with a library prefix."
+      },
+      {
+        "id": "ocean-library",
+        "title": "Calling an Ocean library from C",
+        "text": "Any package that is not `main` builds into a library object with `ocean build -o mathlib.a`. Its `extern func`s are the library's C entry points, and the library initializes its global variables automatically when it is loaded, before the C program's `main` starts. Link the object into a C program like any other.",
+        "code": "package mathlib;\n\noffset := 100;\n\nfunc Behavior(x, y i32) i32 {\n    return x + y + offset->i32;\n}\n\nextern func mathlib_add(x, y i32) i32 {\n    return Behavior(x, y);\n}",
+        "note": "Only one Ocean library can currently be linked into a C program: each library contains its own copy of the Ocean runtime, and the copies' symbols clash at link time.",
+        "after": "From C, declare the function and link the object: `int mathlib_add(int, int);` followed by `clang main.c mathlib.a -o app`. Calling `mathlib_add(1, 2)` returns `103`, showing that the global was initialized. On WebAssembly, each `extern func` is also exported from the module under its name.\n\nA library called from C has no Ocean `main`, and this has some consequences. Initialization runs from a load-time constructor and `extern func`s don't check it, so a C constructor that calls into the library can run first and see globals that still hold their zero values: call into Ocean from `main` or later. `os.Args()` is empty. Calling `threads.Return()` from an `extern func` running on the C program's main thread ends the whole process. The thread that loads the library is the one the threads runtime treats as the main thread. On ELF platforms (such as Linux), an `extern func` in an executable is only visible to shared objects loaded at run time (for example through `dlsym`) if the executable is linked with `-rdynamic`."
       },
       {
         "id": "linking",
@@ -1684,7 +1738,7 @@ export const docs: Doc[] = [
       {
         "id": "build",
         "title": "ocean build",
-        "text": "For a `main` package, `ocean build` produces an executable named after the package directory, or the name given with `-o`. For any other package it produces a native library object, `<package>.o`, which can be linked into other programs. If compilation or linking fails, the previous output file is left untouched.",
+        "text": "For a `main` package, `ocean build` produces an executable named after the package directory, or the name given with `-o`. For any other package it produces a native library object, `<package>.o`, which can be linked into other programs; its `extern func` definitions are the functions C code can call (see C interop). If compilation or linking fails, the previous output file is left untouched.",
         "code": "",
         "note": "",
         "after": "Static linking needs static versions of the system libraries (and of libffi or libcurl if your program uses them) to be installed; otherwise the link fails. It only applies to `main` packages.\n\nOn Windows, and when cross-compiling to macOS with the bundled `ld64.lld` linker (which does not support relocatable links), library objects are emitted as indexed archives. When building against a managed target, Ocean invokes its bundled `llvm-ar`; otherwise it expects `llvm-ar` to be available on your `PATH`.",
@@ -1983,7 +2037,7 @@ export const docs: Doc[] = [
         "text": "Tests live in files whose names end in `_test.oc`, next to the code they test. A test is a top-level function whose name starts with `Test` and that takes exactly one parameter of type `*testing.T`. Use the `T` to report failures.",
         "code": "// file: ocean.mod\nmodule example.com/arithmetic\n\nocean 0.1\n// file: arithmetic.oc\npackage arithmetic;\n\nfunc Add(a, b int) int {\n    return a + b;\n}\n// file: arithmetic_test.oc\npackage arithmetic;\n\nimport \"testing\";\n\nfunc TestAdd(t *testing.T) {\n    if (Add(2, 3) != 5) {\n        t.Errorf(\"Add(2, 3) = {}, want 5\", Add(2, 3));\n    }\n}",
         "note": "",
-        "after": "Run the tests with `ocean test` from the package directory. Test files are ignored by `ocean build` and `ocean run`, so test code never ends up in your program.\n\nA test file that declares the same package as the code can use its private names. A test file that declares `package arithmetic_test;` instead is an external test: it must import the package and can only use what it exports, which is a good way to test the public API. Both kinds can sit in the same directory."
+        "after": "Run the tests with `ocean test` from the package directory. Test files are ignored by `ocean build` and `ocean run`, so test code never ends up in your program.\n\nTest files can define `extern func`s for code under test to call, but an `extern func` is never a test: one shaped like a test, `extern func TestX(t *testing.T)`, is an error.\n\nA test file that declares the same package as the code can use its private names. A test file that declares `package arithmetic_test;` instead is an external test: it must import the package and can only use what it exports, which is a good way to test the public API. Both kinds can sit in the same directory."
       },
       {
         "id": "t-methods",
@@ -2119,7 +2173,7 @@ export const docs: Doc[] = [
       {
         "id": "server",
         "title": "The language server",
-        "text": "`ocean check --lsp` runs a Language Server Protocol server over standard input and output. Any editor with a generic LSP client can use it: configure the command `ocean` with the arguments `check` and `--lsp`, for files ending in `.oc`.\n\nIt provides diagnostics as you type (including for unsaved files), hover with resolved types, go to definition and find references across files and packages, rename, and completion of local names, fields, methods, enum variants, and package members. Completing the name of a package you haven't imported yet adds the import for you.",
+        "text": "`ocean check --lsp` runs a Language Server Protocol server over standard input and output. Any editor with a generic LSP client can use it: configure the command `ocean` with the arguments `check` and `--lsp`, for files ending in `.oc`.\n\nIt provides diagnostics as you type (including for unsaved files), hover with resolved types, go to definition and find references across files and packages, rename, and completion of local names, fields, methods, enum variants, and package members. After `extern.`, it completes the file's `extern` declarations and the package's `extern func`s, and it leaves `extern func`s out of bare-name completion, since they can only be called with `extern.`. Completing the name of a package you haven't imported yet adds the import for you.",
         "code": "",
         "note": ""
       },
@@ -2206,7 +2260,7 @@ export const docs: Doc[] = [
       {
         "id": "host",
         "title": "What the host provides",
-        "text": "The module exports `main`. Functions it cannot resolve itself, such as memory allocation and other runtime support, are imported from the `env` module, and the JavaScript host must supply them. No JavaScript adapter is included. Ocean's integers remain 64-bit, while pointers are 32-bit.",
+        "text": "The module exports `main`, and every `extern func` under its own name. Functions it cannot resolve itself, such as memory allocation and other runtime support, are imported from the `env` module, and the JavaScript host must supply them. No JavaScript adapter is included. Ocean's integers remain 64-bit, while pointers are 32-bit.",
         "code": "",
         "note": ""
       },
