@@ -1,20 +1,10 @@
+<!-- wordmark: ascii-shadow -->
 <script lang="ts">
  let { small = false } = $props();
 </script>
 
-<svg
- class="wordmark"
- class:small
- height={small ? 15 : 18}
- viewBox="-2 -2 194 48"
- fill="none"
- stroke="currentColor"
- stroke-width="2.4"
- stroke-linejoin="miter"
- stroke-miterlimit="2"
- aria-hidden="true"
->
- <path
-  d="M0 0H164L178 22V0H190V44H178L164 22V44H140V31H126V44H0ZM38 0V44M76 0V44M114 0V44M152 0V44M12 11H26V33H12ZM76 11H50V33H76M88 15H114M88 29H114M106 15V29M126 11H140V21H126Z"
- />
+<!-- Wide `ocean -v` block letters with a hard-edge accent drop shadow. -->
+<svg class="wordmark" class:small height={small ? 15 : 18} viewBox="0 0 151 29" fill-rule="evenodd" aria-hidden="true">
+ <path transform="translate(3 3)" fill="var(--accent, #79b8ff)" opacity="0.55" d="M0 0H26V26H0ZM8 7V19H18V7ZM30.5 0H56.5V7H38.5V19H56.5V26H30.5ZM61 0H87V6H69V10H82.5V16H69V20H87V26H61ZM91.5 26V0H117.5V26H109.5V18.5H99.5V26ZM99.5 6.5V12.5H109.5V6.5ZM122 26V0H130L140 15V0H148V26H140L130 11V26Z"/>
+ <path fill="currentColor" d="M0 0H26V26H0ZM8 7V19H18V7ZM30.5 0H56.5V7H38.5V19H56.5V26H30.5ZM61 0H87V6H69V10H82.5V16H69V20H87V26H61ZM91.5 26V0H117.5V26H109.5V18.5H99.5V26ZM99.5 6.5V12.5H109.5V6.5ZM122 26V0H130L140 15V0H148V26H140L130 11V26Z"/>
 </svg>
