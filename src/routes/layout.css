@@ -559,12 +559,6 @@ pre {
 	color: var(--accent);
 }
 
-.footer-credit {
-	display: flex;
-	align-items: baseline;
-	gap: 20px;
-}
-
 .footer-credit p {
 	color: var(--muted);
 	font-size: 13px;

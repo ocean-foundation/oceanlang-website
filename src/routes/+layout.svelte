@@ -41,7 +41,6 @@
  <a class="brand" href="/" aria-label="Ocean home"><Logo small/><Wordmark small/></a>
  <p>The Ocean programming language.</p>
  <div>
-  <div class="footer-credit"><p>Maintained by Connor Egan</p></div>
   <a href="/docs/getting-started/">Get started</a>
   <a href="/docs/">Documentation</a>
   <a href="/docs/source/">Source code</a>
