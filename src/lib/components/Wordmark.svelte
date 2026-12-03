@@ -1,10 +1,22 @@
-<!-- wordmark: ascii-shadow -->
+<!-- wordmark: chamfered-shadow -->
 <script lang="ts">
  let { small = false } = $props();
 </script>
 
-<!-- Wide `ocean -v` block letters with a hard-edge accent drop shadow. -->
-<svg class="wordmark" class:small height={small ? 15 : 18} viewBox="0 0 151 29" fill-rule="evenodd" aria-hidden="true">
- <path transform="translate(3 3)" fill="var(--accent, #79b8ff)" opacity="0.55" d="M0 0H26V26H0ZM8 7V19H18V7ZM30.5 0H56.5V7H38.5V19H56.5V26H30.5ZM61 0H87V6H69V10H82.5V16H69V20H87V26H61ZM91.5 26V0H117.5V26H109.5V18.5H99.5V26ZM99.5 6.5V12.5H109.5V6.5ZM122 26V0H130L140 15V0H148V26H140L130 11V26Z"/>
- <path fill="currentColor" d="M0 0H26V26H0ZM8 7V19H18V7ZM30.5 0H56.5V7H38.5V19H56.5V26H30.5ZM61 0H87V6H69V10H82.5V16H69V20H87V26H61ZM91.5 26V0H117.5V26H109.5V18.5H99.5V26ZM99.5 6.5V12.5H109.5V6.5ZM122 26V0H130L140 15V0H148V26H140L130 11V26Z"/>
+<!-- Wide modular block capitals with 45-degree chamfered corners and a hard-edge accent drop shadow. -->
+<svg class="wordmark" class:small height={small ? 15 : 18} viewBox="0 0 145 29" fill-rule="evenodd" aria-hidden="true">
+ <g transform="translate(3 3)" fill="var(--accent, #79b8ff)" opacity="0.55">
+  <path d="M5 0H21L26 5V21L21 26H5L0 21V5ZM9.8 7L8 8.8V17.2L9.8 19H16.2L18 17.2V8.8L16.2 7Z"/>
+  <path d="M34 0H55V7H39L37 9V17L39 19H55V26H34L29 21V5Z"/>
+  <path d="M63 0H84V6H66V10H79.5V16H66V20H84V26H63L58 21V5Z"/>
+  <path d="M87 26V5L92 0H108L113 5V26H105V18.5H95V26ZM97 7L95 9V12.5H105V9L103 7Z"/>
+  <path d="M116 26V4L120 0H124L134 15V0H142V22L138 26H134L124 11V26Z"/>
+ </g>
+ <g fill="currentColor">
+  <path d="M5 0H21L26 5V21L21 26H5L0 21V5ZM9.8 7L8 8.8V17.2L9.8 19H16.2L18 17.2V8.8L16.2 7Z"/>
+  <path d="M34 0H55V7H39L37 9V17L39 19H55V26H34L29 21V5Z"/>
+  <path d="M63 0H84V6H66V10H79.5V16H66V20H84V26H63L58 21V5Z"/>
+  <path d="M87 26V5L92 0H108L113 5V26H105V18.5H95V26ZM97 7L95 9V12.5H105V9L103 7Z"/>
+  <path d="M116 26V4L120 0H124L134 15V0H142V22L138 26H134L124 11V26Z"/>
+ </g>
 </svg>
