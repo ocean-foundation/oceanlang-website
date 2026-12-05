@@ -36,7 +36,7 @@ Comparing | `EqualFold` (ignoring ASCII case), `Compare` (returns -1, 0, or 1), 
 @after
 `Split` with an empty separator splits the text into UTF-8 characters, and splitting an empty string gives one empty string. `SplitN` returns at most `limit` pieces, the last holding the rest of the text. `Fields` drops empty pieces, and `Lines` removes a `\r` before each newline and doesn't produce a trailing empty line. `Cut` returns the text before and after the first separator and whether it was found.
 
-`Replace` replaces at most `limit` matches, or all of them when `limit` is negative. `ToLower`, `ToUpper`, `EqualFold`, `TrimSpace`, and `Fields` only understand ASCII; use the `unicode` package for other characters.
+`Replace` replaces at most `limit` matches, or all of them when `limit` is negative. `Repeat(text, count)` panics if `count` is negative or the result would be too long to represent. `ToLower`, `ToUpper`, `EqualFold`, `TrimSpace`, and `Fields` only understand ASCII; use the `unicode` package for other characters.
 
 --- builder | Building strings
 Strings can't be changed, so adding to one in a loop copies it every time. A `strings.Builder` collects text in a growable buffer instead, and `String()` returns the result. The zero value is ready to use.
@@ -102,7 +102,7 @@ func main() {
 === library/sort
 group: Standard library
 title: sort
-desc: Sort dynamic arrays of numbers, strings, or any type, and search sorted data.
+desc: Sort dynamic arrays of numbers, strings, or any type, stably or in place, and search sorted data.
 
 --- sorting | Sorting
 `sort.Ints`, `sort.Floats`, and `sort.Strings` sort a dynamic array in place, so pass a pointer to it. For any other element type, or a different order, `sort.Slice` takes a function that reports whether its first argument belongs before its second. Generic functions need their type argument written out, as in `sort.Slice<Person>`.
@@ -129,10 +129,10 @@ func main() {
 }
 ```
 @after
-The sort is stable: elements that compare equal keep their original order, so you can sort by one key and then by another. It takes O(n log n) time and uses a temporary copy of the array. Strings sort by byte value, so upper-case letters come before lower-case ones. `sort.IsSorted<T>(items, less)` checks an order, and `sort.Reverse<T>(&items)` reverses an array in place.
+The sort is stable: elements that compare equal keep their original order, so you can sort by one key and then by another. It takes O(n log n) time and uses a temporary copy of the array. `sort.Unstable<T>(&items, less)` sorts in place without that copy, also in O(n log n) time, but equal elements may change order. Strings sort by byte value, so upper-case letters come before lower-case ones. `sort.Floats` puts NaN values first, before every other number. `sort.IsSorted<T>(items, less)` checks an order, and `sort.Reverse<T>(&items)` reverses an array in place.
 
 --- searching | Searching
-`sort.SearchInts(items, value)` and `sort.SearchStrings(items, value)` find a value in a sorted array by binary search. They return its index, or the index where it would be inserted to keep the array sorted. For other searches, `sort.Search(n, found)` returns the first index from 0 to `n` for which `found(index)` is true, assuming it is false up to some point and true after it. For data that isn't sorted, `sort.LinearSearch(n, found)` checks each index from 0 in turn and returns the first one for which `found(index)` is true, or -1 if there is none.
+`sort.SearchInts(items, value)`, `sort.SearchFloats(items, value)`, and `sort.SearchStrings(items, value)` find a value in a sorted array by binary search. They return its index, or the index where it would be inserted to keep the array sorted. `sort.SearchSlice<T>(items, value, less)` does the same for any element type, using the `less` function the array was sorted with. For other searches, `sort.Search(n, found)` returns the first index from 0 to `n` for which `found(index)` is true, assuming it is false up to some point and true after it. For data that isn't sorted, `sort.LinearSearch(n, found)` checks each index from 0 in turn and returns the first one for which `found(index)` is true, or -1 if there is none.
 ```code
 // check: run
 // expect: 2 4

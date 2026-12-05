@@ -295,7 +295,7 @@ func main() {
 `items[start:end]` copies the elements from `start` up to but not including `end` into a new dynamic array. Either bound may be left out: `items[:2]`, `items[1:]`, `items[:]`. The slice is a separate array, so changing it does not change the original. The bounds must satisfy `0 <= start <= end <= len(items)`.
 
 --- concatenation | Joining arrays with +
-`a + b` produces a new array containing the elements of `a` followed by those of `b`. A single element can be added to either end as well: `items + 5` and `0 + items`. With `+=`, the result replaces the left-hand variable; for dynamic arrays, `items += 5` appends in place.
+`a + b` produces a new array containing the elements of `a` followed by those of `b`. A single element can be added to either end as well: `items + 5` and `0 + items`. Adding to a fixed-size array builds a larger one: a `[2]int` plus one element is a `[3]int`. `+=` works only on a writable dynamic array, where `items += 5` appends in place and `items += more` appends a whole array. Using `+=` on a fixed-size array is a compile error, so write `bigger := fixed + 5;` instead.
 ```code
 // check: run
 // expect: [1 2 3 4] [0 1 2 5]
@@ -340,7 +340,7 @@ For historical reasons, `[5]int` used as an expression on its own (without brace
 Every array has two low-level fields. `.size` is the number of bytes its elements occupy, so `len(items)` equals `items.size / sizeof(element type)`. `.data` is a raw pointer to the first element, used when passing an array's contents to C code. Indexing through `.data` is not bounds-checked. The memory and C interop pages explain when to use them.
 
 --- free | Releasing a dynamic array early
-A dynamic array's memory is released automatically when its variable goes out of scope. If you are finished with a large array sooner, `free(items)` releases it immediately. Assign a new value, such as `items = {};`, before using the variable again.
+A dynamic array's memory is released automatically when its variable goes out of scope. If you are finished with a large array sooner, `free(items)` releases it immediately and leaves the variable empty. The array must be writable storage, such as a variable or a field you can assign to. Using a local variable after freeing it is a compile error until you assign it a new value, such as `items = {};`. A closure cannot free an array or string variable it captures.
 
 === language/maps
 group: Language guide

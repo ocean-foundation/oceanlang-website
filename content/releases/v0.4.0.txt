@@ -1,0 +1,64 @@
+=== v0.4.0
+This release is the result of a full audit of the compiler: the frontend, the backend, the runtime, the driver and module loader, and the language server.
+Most of it is bug fixes, but a few rules are stricter now and some existing code may need small changes. Those come first below.
+The standard library also gains timeouts and pipelines in `os/exec`, benchmarks in `testing`, richer input in `term/tui`, and formatting, streaming, and custom encoding in `encoding/json`.
+
+### Behavior changes
+- **`+=` only works on dynamic arrays.** Using `+=` on a fixed-size array (`[N]T`) or on an `array<T>` is now a compile error. Use `+` to build a larger array instead:
+```ocean
+a: [2]int = {1, 2};
+b := a + 3;        // b is a [3]int: [1 2 3]
+// a += 3;         // error: array values do not support +=; use + to construct a new array
+```
+- **Only the root module's `replace` directives apply.** They now apply across the whole dependency graph, including dependencies of dependencies, and `replace` lines in a dependency's own `ocean.mod` are ignored.
+- **Closing a `sync.Mutex` or `sync.WaitGroup` wakes its waiters.** A thread blocked in `Lock` or `Wait` when the object is closed now gets a recoverable `synchronization object is closed` panic. Before, the process aborted.
+- **`free` is stricter.** A closure can no longer free an array or string variable it captures. `free` requires writable storage and leaves it empty, and the compiler's "used after free" tracking now follows loops, `break`, `goto`, `if` branches, and closures.
+- **`-ldflags "-X importpath.name=value"` checks its target.** The variable must be declared as `string` or initialized with a string literal, and other targets are rejected. The original initializer is skipped when the value is replaced.
+- **LSP rename is limited to symbols you own.** Rename covers symbols in the current module and in local `replace` directories. Symbols from downloaded dependencies and the standard library can't be renamed.
+- A type name can't be used as the operand of unary minus (`-int` is an error instead of being accepted).
+- `ocean test` rejects `--timeout` without a duration.
+- **`json.Marshal` leaves out private struct fields.** Only fields whose names start with an upper-case letter are encoded. Before, private state such as passwords ended up in the JSON. Export a field to keep it in the output, or implement `MarshalJSON`.
+
+### New
+- `range` works over runtime-sized buffers (`buffer<T, n>`) as well as `buffer<T, 4>`.
+- On Windows, the language server runs each analysis in its own worker process with your unsaved edits, like it already did on Linux and macOS. A slow or crashing analysis no longer takes the server down.
+- Find references, hover, go to definition, and import completion work across local replacements and loaded dependencies.
+- WebAssembly `printf`-style formatting supports more flags, widths, precisions, and numeric formats.
+- During `threads.Return()` or `threads.Kill()`, a deferred `recover` can catch a panic raised by another deferred call. The thread keeps ending afterwards.
+
+### Standard library
+- **`os/exec`:** commands take a `Timeout` and a `Cancel` (`exec.Cancellation`), which kill the program when they fire. Started processes gain `WaitTimeout`, and `exec.Pipeline` feeds each command's output to the next:
+```ocean
+list := exec.Command("printf", "cherry\napple\n");
+sorted := exec.Command("sort");
+io.Print(exec.Pipeline(&list, &sorted).unwrap());   // apple, cherry
+
+slow := exec.Command("sleep", "10");
+slow.Timeout = 100 * time.Millisecond;
+slow.Run();                                          // error: exec: command timed out
+```
+  A command's new `Process` field holds the process once it starts in the background, so a program that couldn't be killed on timeout can still be stopped and cleaned up. `Output` and `CombinedOutput` don't accept a timeout yet, and pipeline stages run one after another.
+- **`testing`:** a benchmark API. `t.Benchmark(name, f)` and `testing.Benchmark(f)` run `f` with a growing `b.N` and report ns/op and MB/s, with `ResetTimer`, `StopTimer`, `StartTimer`, and `SetBytes` on `testing.B`. `ocean test` doesn't discover `Benchmark…` functions on its own yet.
+- **`term/tui`:** new `Paste`, `Focus`, and `KeyboardEnhancements` options deliver pastes as one `PasteMsg`, report focus changes as `FocusMsg`, and turn on the kitty keyboard protocol. Keys pressed with modifiers, such as `ctrl+up`, `shift+f5`, and `ctrl+shift+a`, now have names instead of arriving as `unknown`. Emoji made of several characters (flags, skin tones, families) are measured as one wide character.
+- **`encoding/json`:**
+  - `Marshaler` and `Unmarshaler` let types encode and decode themselves; `json.UnmarshalTo(text, &value)` decodes into such a type.
+  - `MarshalIndent`, `Indent`, and `Compact` format documents.
+  - `json.NewEncoder` and `json.NewDecoder` read and write streams of documents, such as newline-delimited JSON, from an `os.File` or anything with `Write`/`Readchunk`.
+- **`sort`:** `Unstable` sorts in place without a temporary copy, `SearchSlice` searches any sorted element type, and `SearchFloats` joins `SearchInts` and `SearchStrings`. `Floats` puts NaNs first; before, a NaN could leave the rest of the array unsorted.
+- **`strings`:** `Index`, `Count`, `SplitN`, and `Replace` are faster on long text, and `Repeat` panics instead of running out of memory when the result would be too long.
+
+### Bug fixes
+- **Arrays and buffers:** sized buffer parameters borrow the caller's storage instead of copying it. Fixed-array concatenation keeps its static length, including through generics and boxed values. `.data` copies from sized sources are bounds-checked, and indirect writes into runtime-sized buffer views are rejected.
+- **Ownership and `defer`:** deferred calls snapshot buffers, maps, and pointer aliases correctly. Owned results of boxed operators and named results are no longer dropped or leaked on recovery, and compound assignment to a map entry inserts it only once.
+- **Generics and interfaces:** type-list and `~T` constraints are checked and specialized correctly, method requirements are enforced when assigning to type-list interfaces, and private generic methods resolve in the right package.
+- **Code generation:** x86-64 inline assembly operands are protected from register clobbers, and a write through a pointer to the operand's own variable is kept. Bitfield writes return the stored value. Unsigned FFI arguments and results (`u8`, `u16`, `u32`, `bool`) are passed correctly.
+- **Runtime:** fixed reference counting for closed synchronization objects, floating-point map key hashing (including NaN), map growth at the half-full threshold, panics that escape during thread return, foreign-thread startup, and Windows environment sorting.
+- **WebAssembly libc:** fixed free-list ordering and `realloc`, oversized writes, signed size arguments, and many overflow cases in formatted output.
+- **Modules and builds:** module paths that alias `.git`, through case variants or filesystem links, are rejected. Nested and root replacements win over bundled and standard-library paths. A build's output can no longer overwrite one of its source files, and the build cache keys now include `OCEAN_CLANG`, `OCEAN_SYSROOT`, and `PKG_CONFIG_PATH`.
+- **Tests:** test processes are fully contained (process groups on POSIX, job objects on Windows), so timeouts and Ctrl+C stop every descendant. Import selectors resolve in the project's context.
+- **Diagnostics and parsing:** integer literals with many leading zeroes are sized correctly, source snippets handle CRLF line endings, and `ocean fix` ignores `<` and `>` inside nested buffer types.
+
+### Other
+- The compiler repository runs a self-host build and the full test suite in CI on every push.
+- Contributions now follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
+- The language spec and the agent skill file describe all of the changes above.

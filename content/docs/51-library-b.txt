@@ -126,6 +126,9 @@ Option | Effect
 `AltScreen: true` | Draw on the terminal's alternate screen and restore the previous contents on exit
 `Mouse: true` | Report mouse clicks, wheel movement, and drags as `MouseMsg`
 `Headless: true` | Don't use the terminal at all (useful for tests and command-only programs)
+`Paste: true` | Deliver each paste as one `PasteMsg` instead of a stream of key presses
+`Focus: true` | Send `FocusMsg` when the terminal window gains or loses focus
+`KeyboardEnhancements: true` | Ask the terminal for the kitty keyboard protocol, which reports keys such as `ctrl+i` and `esc` unambiguously; terminals without it ignore the request
 @after
 Without `AltScreen`, the view is drawn inline, starting at the current line. Only redrawn lines are repainted. While `Run` is active, don't read standard input or print to standard output elsewhere: return everything through `View`.
 
@@ -135,12 +138,20 @@ Message | Fields and meaning
 `tui.KeyMsg` | `Key`, `Text`, `Alt`: a key press. `Text` holds the character for printable keys
 `tui.MouseMsg` | `X`, `Y` (zero-based cell), `Button`, `Action`, `Shift`, `Alt`, `Ctrl`
 `tui.WindowSizeMsg` | `Width`, `Height`: sent at startup and whenever the terminal is resized
+`tui.PasteMsg` | `Text`: the pasted text, exactly as pasted (with `Paste: true`)
+`tui.FocusMsg` | `Focused`: whether the terminal now has focus (with `Focus: true`)
 `tui.EOFMsg` | Terminal input has ended
 `tui.ReadMsg`, `tui.WriteMsg`, `tui.ErrorMsg` | Results of the `tui.Read` and `tui.Write` commands
 @after
 For printable characters, `Key` is `rune` and `Text` holds the character. Other key names include `enter`, `tab`, `backspace`, `esc`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `insert`, `delete`, `shift+tab`, `f1` to `f12`, and `ctrl+a` to `ctrl+z`. In raw mode Ctrl+C is an ordinary key, so handle `ctrl+c` if you want it to quit.
 
+Keys pressed with modifiers get `ctrl+`, `shift+`, or `super+` in front of their name, in that order, such as `ctrl+up`, `shift+f5`, `ctrl+delete`, or `ctrl+shift+a`; Alt sets the `Alt` field instead. Most terminals report modifiers for arrow, navigation, and function keys. With `KeyboardEnhancements`, terminals that support it also report combinations such as `ctrl+shift+a` and `ctrl+enter`, and tell `ctrl+i` apart from `tab`.
+
+With `KeyboardEnhancements`, Shift with a printable key usually still arrives as a `rune` key whose `Text` is the shifted character, such as `A` or `!`. If the terminal doesn't report the shifted character and the key isn't a letter, the key is `shift+rune` and `Text` holds the unshifted character, so check for both names if you handle shifted symbols. Keypad keys report the same names as the main keyboard: digits and operators such as `+` are `rune` keys, and the keypad's arrow and navigation keys are `left`, `right`, `up`, `down`, `home`, `end`, `pgup`, `pgdown`, `insert`, and `delete`.
+
 Mouse actions are `press`, `release`, `motion` (while a button is held), and `scroll`. Buttons are `left`, `middle`, `right`, or `none`; for scrolling, `Button` gives the direction: `up`, `down`, `left`, or `right`. Coordinates count from the top-left corner of the whole terminal.
+
+Views are clipped to the terminal width, which depends on how many columns each character takes. Accents and other combining marks take none, and East Asian wide characters and emoji take two, including emoji built from several characters, such as flags, skin tones, and families. Terminals don't all agree on emoji widths, so leave some slack in tightly aligned layouts.
 
 --- commands | Commands
 @table
@@ -281,7 +292,7 @@ Function | Effect
 `threads.Return()` | End the calling thread from any depth, running its deferred calls
 `threads.Kill(id)` | Ask a thread to stop; follow with `Await` to wait for it
 @after
-Killing is cooperative: the target stops the next time it starts a function call, begins a loop iteration, or waits in `Yield`, `Await`, or a `sync` wait, and its deferred calls run. A thread blocked inside a long native call or assembly block stops only once that returns. `Return` and `Kill` are not panics and cannot be recovered. An unrecovered panic in any thread ends the whole program.
+Killing is cooperative: the target stops the next time it starts a function call, begins a loop iteration, or waits in `Yield`, `Await`, or a `sync` wait, and its deferred calls run. A thread blocked inside a long native call or assembly block stops only once that returns. `Return` and `Kill` are not panics and cannot be recovered. If a deferred call panics while the thread is ending, a deferred `recover` can still catch that panic, but the thread goes on ending afterwards: code after the interrupted call never runs. An unrecovered panic in any thread ends the whole program.
 
 --- platforms | Platforms
 Threads use pthreads on Linux and macOS and the Win32 API on Windows. Importing `threads` (or `sync`) when compiling for WebAssembly is an error.
@@ -331,7 +342,7 @@ func main() {
 --- rules | Using them correctly
 Both types work as soon as they are declared; no initialization is needed. Their methods use pointer receivers, and they must stay at a fixed location: never copy a mutex or wait group after you start using it, and pass it to functions as a pointer. A closure given to `threads.Spawn` copies what it captures, so capture a pointer to the mutex or wait group rather than the object itself. A wait group can be reused only after every earlier `Wait` call has returned.
 
-Both `Mutex` and `WaitGroup` provide `Destroy()` and `Close()` to release their native resources explicitly once all threads have finished using the object. Calling `Destroy()` or `Close()` more than once, or calling any other method on a closed object, panics. Process shutdown cleans up any objects that are still open.
+Both `Mutex` and `WaitGroup` provide `Destroy()` and `Close()` to release their native resources explicitly once all threads have finished using the object. Calling `Destroy()` or `Close()` more than once, or calling any other method on a closed object, panics with `synchronization object is closed`. Closing an object also wakes any thread still blocked in its `Lock` or `Wait`, and that call raises the same panic. The panic is recoverable. Process shutdown cleans up any objects that are still open.
 
 === library/mem
 group: Standard library

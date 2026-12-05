@@ -43,7 +43,10 @@ Option | Effect
 `--check` | Same as `ocean check`: build everything, write nothing
 `--emit-llvm` | Write the generated LLVM IR as a single text file (default `a.ll`) instead of compiling it
 `--static`, `-s` | Link the executable statically (also accepted by `run`)
+`-ldflags "-X importpath.name=value"` | Replace a package-level string variable's initializer with `value`
 @after
+A variable set with `-X` must be declared as `string` or initialized with a string literal; anything else is an error. Its original initializer is skipped, so any call in it never runs.
+
 Static linking needs static versions of the system libraries (and of libffi or libcurl if your program uses them) to be installed; otherwise the link fails. It only applies to `main` packages.
 
 On Windows, and when cross-compiling to macOS with the bundled `ld64.lld` linker (which does not support relocatable links), library objects are emitted as indexed archives. When building against a managed target, Ocean invokes its bundled `llvm-ar`; otherwise it expects `llvm-ar` to be available on your `PATH`.
@@ -161,7 +164,7 @@ require (
 replace github.com/example/collections => ../collections
 ```
 @after
-`module` names the module. `ocean` records the language version. `require` lists dependencies and the version of each, which is a Git tag or branch name. `replace` substitutes a different source for a dependency: a local directory (which must contain its own `ocean.mod`) or another module and version. `require` and `replace` can be written on one line or as parenthesized blocks. Paths may be quoted, and `//` starts a comment. A `go <version>` directive is an error.
+`module` names the module. `ocean` records the language version. `require` lists dependencies and the version of each, which is a Git tag or branch name. `replace` substitutes a different source for a dependency: a local directory (which must contain its own `ocean.mod`) or another module and version. Only the root module's `replace` directives take effect, and they apply to every module in the build, including dependencies of dependencies. A dependency's own `replace` lines are ignored. `require` and `replace` can be written on one line or as parenthesized blocks. Paths may be quoted, and `//` starts a comment. A `go <version>` directive is an error.
 
 --- external | External modules and ocean fetch
 External modules are declared in `ocean.mod` and fetched explicitly with `ocean fetch` rather than automatically during compilation. Running `ocean build`, `ocean check`, or `ocean test` never downloads remote repositories.
@@ -284,6 +287,26 @@ Tests run one after another by default. A test that calls `t.Parallel()` pauses 
 
 A parallel subtest resumes after its parent's function has returned, so the parent's deferred calls run before the subtest does. Use `t.Cleanup` for anything parallel subtests depend on: cleanup functions wait for all subtests to finish.
 
+--- benchmarks | Benchmarks
+`testing.Benchmark(f)` measures how long some code takes. `f` receives a `*testing.B` and runs the code `b.N` times; the benchmark calls it with larger and larger `N` until one round lasts about a second, then returns a `testing.BenchmarkResult`. Inside a test, `t.Benchmark(name, f)` does the same and logs the result, which `ocean test -v` shows:
+```code
+func TestJoinSpeed(t *testing.T) {
+    parts := []string{"a", "b", "c"};
+    t.Benchmark("Join", func(b *testing.B) {
+        for (i := 0; i < b.N; i++) strings.Join(parts, ",");
+    });
+}
+```
+@table
+API | Effect
+`b.N` | How many times to run the measured code in this round
+`b.ResetTimer()`, `b.StopTimer()`, `b.StartTimer()` | Leave setup work out of the measurement
+`b.SetBytes(n)` | Bytes processed per iteration, for a throughput figure
+`testing.BenchmarkFor(duration, f)` | Benchmark with a different target time, in nanoseconds
+`result.NsPerOp()`, `result.MBPerSec()`, `result.String()` | Read the result: time per iteration, throughput, or both as text
+@after
+The function passed to `Benchmark` gets copies of the variables it captures, so update outside state through a pointer. `ocean test` doesn't yet find `Benchmark…` functions on its own or take a `-bench` option, so call benchmarks from a test as shown. They count toward the test timeout.
+
 --- running | Running tests
 `ocean test` with no location tests the current directory. Pass several locations to test several packages, or use `./...` to include every package below a directory.
 ```code Terminal
@@ -319,6 +342,8 @@ desc: Connect your editor to Ocean's language server for diagnostics, completion
 `ocean check --lsp` runs a Language Server Protocol server over standard input and output. Any editor with a generic LSP client can use it: configure the command `ocean` with the arguments `check` and `--lsp`, for files ending in `.oc`.
 
 It provides diagnostics as you type (including for unsaved files), hover with resolved types, go to definition and find references across files and packages, rename, and completion of local names, fields, methods, enum variants, and package members. After `extern.`, it completes the file's `extern` declarations and the package's `extern func`s, and it leaves `extern func`s out of bare-name completion, since they can only be called with `extern.`. Completing the name of a package you haven't imported yet adds the import for you.
+
+Rename works on symbols declared in the current module or in a local `replace` directory. Downloaded dependencies and the standard library cannot be renamed. Find references and rename search the package you are editing and the packages it loads, so a sibling package that imports a local replacement is updated only if that package is loaded. On Windows, which has no `fork`, each analysis runs in a separately launched worker process that receives your unsaved changes.
 
 --- limits | What the editor checks
 To stay fast, the language server stops after type checking: it does not generate code or link. Some problems, such as an unsupported feature in code generation or a missing C library, therefore only show up with `ocean check` or a build. Editor analysis also recovers from errors so that the rest of a file stays usable, while command-line builds are strict.

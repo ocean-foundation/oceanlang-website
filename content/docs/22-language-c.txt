@@ -499,6 +499,8 @@ Type | Meaning
 @after
 Indexing a buffer is never checked, so going out of range corrupts memory instead of stopping the program. A buffer's length is not passed along with it: a function that receives a buffer needs a separate count. Every array has a `.data` field that gives a raw buffer view of its elements.
 
+Passing a sized buffer to a parameter, whether that parameter is `buffer<T>` or `buffer<T, 4>`, does not copy it. The function works on the caller's storage, so its element writes are visible to the caller, and the caller still owns the buffer. A `range` loop works over sized buffers, both `buffer<T, 4>` and runtime-sized `buffer<T, n>`, but not over unsized `buffer<T>`.
+
 Runtime `buffer<T, n>` allocations and `buffer<T>{…}` literals are block-scoped stack views that live until the end of the enclosing block (repeated evaluations inside a loop do not invalidate earlier live views in the same block). Directly returning a stack-allocated buffer (`return buf;`) emits a compiler warning.
 ```code
 // check: run
@@ -696,7 +698,7 @@ func main() {
 x86-64 assembly uses Intel syntax; AArch64 and RISC-V use the standard LLVM assembler syntax. Put each instruction on its own line: on macOS AArch64, `;` starts a comment, so anything after it on the line is ignored. Comments are `#` on x86-64 and RISC-V, `//` on AArch64, and `/* … */` on all of them.
 
 --- operands | Reading and writing variables
-Write `${name}` to refer to an Ocean variable. Each placeholder is a memory operand for the variable's storage, not a register or a copied value, so use an instruction of the matching width. The variable must be an initialized scalar (a number, boolean, or pointer); collections, structs, and expressions can't be operands.
+Write `${name}` to refer to an Ocean variable. Each placeholder is a memory operand of the variable's width, not a register, so use an instruction of the matching width. The variable must be an initialized scalar (a number, boolean, or pointer); collections, structs, and expressions can't be operands.
 ```code
 // check: run
 // expect: 10
@@ -716,6 +718,8 @@ func main() {
 ```
 @after
 On AArch64 and RISC-V, a block can refer to at most four distinct variables; x86-64 has no such limit. Using the same variable several times counts once. WebAssembly blocks do not support operands yet.
+
+On x86-64, each operand is a stack slot that holds a copy of the variable during the block and is written back afterwards. If the block also changes the variable's own storage through a pointer, that change wins over anything written to the slot.
 
 --- rules | Rules for safe blocks
 The compiler assumes a block may change any ordinary register and memory, so you don't need to save general-purpose registers. You must, however, leave certain registers alone: `rbp` on x86-64, `x18` and `x29` on AArch64, and `gp`, `tp`, and `s0` on RISC-V. When a block uses operands, the compiler uses AArch64 `x9`–`x15` and RISC-V `t3`–`t6` to address them, so preserve those too.

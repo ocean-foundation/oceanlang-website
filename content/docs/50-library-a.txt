@@ -334,7 +334,7 @@ For code that should work everywhere, prefer the portable functions above, which
 === library/os/exec
 group: Standard library
 title: os/exec
-desc: Run other programs, pass them arguments, input, and environment variables, capture their output, or run them in the background.
+desc: Run other programs, pass them arguments, input, and environment variables, capture their output, chain them, limit how long they run, or run them in the background.
 
 --- command | Running a command
 `exec.Command(name, args...)` describes a program to run. The arguments are passed to it directly; no shell is involved, so spaces and quotes in arguments need no escaping. The name is looked up on `PATH` unless it contains a path. Then run it in one of three ways:
@@ -419,16 +419,60 @@ func main() {
 @after
 After the process finishes, `ExitCode` holds its exit status, or -1 if a signal ended it; `Signal` then holds the signal number (Linux and macOS only). Waiting again returns the same result. `Wait`, `Poll`, and `Kill` panic on an uninitialized `Process`. `Kill` returns an error if the process has already finished and been collected. Always call `Wait` eventually, even after `Kill`, to release the process. Keep the `Process` in a variable and call its methods on that variable.
 
+--- timeouts | Timeouts and cancellation
+Set `Timeout` (in nanoseconds) on a command to limit how long it may run. If it is still running when the time is up, it is killed and `Run` returns the error `exec: command timed out`, with `ExitCode` set to -1. For a command started with `Start`, the same limit applies to `Wait`, and `process.WaitTimeout(duration)` adds a limit to a single wait.
+```code
+// check: run
+// expect: exec: command timed out
+package main;
+
+import "io";
+import "os/exec";
+import "time";
+
+func main() {
+    command := exec.Command("sleep", "10");
+    command.Timeout = 100 * time.Millisecond;
+    io.Println(command.Run().error());
+}
+```
+@after
+To stop a command from another thread, give it an `exec.Cancellation` through the `Cancel` field and call `cancel.Cancel()`. The command is killed and its `Run` or `Wait` returns `exec: command canceled`. Keep the cancellation in one place and pass its address; one cancellation can stop several commands, and canceling is permanent. `Output` and `CombinedOutput` don't support `Timeout` or `Cancel` yet: with either set, they return an error without starting the program.
+
+Once a command starts in the background, through `Start` or through `Run` with a `Timeout` or `Cancel`, its `Process` field holds the running process as an `Optional<exec.Process>`. It shares its state with the `Process` that `Start` returns. In the rare case that the program can't be killed when its time runs out, `Run` returns immediately with an error ending in `and the process could not be killed`. The program may still be running, so stop and release it through `command.Process`: call `Kill()`, then `Wait()`.
+
+--- pipelines | Pipelines
+`exec.Pipeline(&first, &second, …)` runs commands one after another, giving each the previous command's output as its standard input, and returns the output of the last one, like `first | second` in a shell. Only the first command may have `SetStdin` input. If a command fails, the error names it, as in `exec: pipeline command 2: …`.
+```code
+// check: run
+// expect: APPLE
+// expect: BANANA
+// expect: CHERRY
+package main;
+
+import "io";
+import "os/exec";
+
+func main() {
+    list := exec.Command("printf", "cherry\napple\nbanana\n");
+    sorted := exec.Command("sort");
+    upper := exec.Command("tr", "a-z", "A-Z");
+    io.Print(exec.Pipeline(&list, &sorted, &upper).unwrap());
+}
+```
+@after
+The commands don't run at the same time: each one finishes before the next starts, and its output is held in memory in between. Every stage must therefore end on its own; a command that waits for more input than it is given never finishes.
+
 --- limits | Limitations
-Captured output is collected in temporary files, so commands that produce a lot of output can't deadlock, but there is no size limit. A started process can't have its output captured, and there are no pipes between processes or timeouts; use `Poll` and `Kill` to stop a command that runs too long. `os/exec` works on Linux, macOS, and Windows, but not on WebAssembly.
+Captured output is collected in temporary files, so commands that produce a lot of output can't deadlock, but there is no size limit. A started process can't have its output captured, and `Pipeline` stages run in turn rather than through real pipes. `os/exec` works on Linux, macOS, and Windows, but not on WebAssembly.
 
 === library/encoding/json
 group: Standard library
 title: encoding/json
-desc: Encode Ocean values as JSON text and decode JSON into dynamic values.
+desc: Encode Ocean values as JSON text, decode JSON into dynamic values, format documents, and read or write streams of them.
 
 --- marshal | Encoding
-`json.Marshal(value)` returns the JSON text for a value as a `Result<string>`. It handles `null`, booleans, strings, integers, finite floats, structs, `map[string]any`, `mixed []any`, and dynamic arrays of strings, integers, floats, and booleans. Struct fields are written with their exact names, including private ones; object keys from maps come out sorted. Types it can't encode produce an error.
+`json.Marshal(value)` returns the JSON text for a value as a `Result<string>`. It handles `null`, booleans, strings, integers, finite floats, structs, `map[string]any`, `mixed []any`, and dynamic arrays of strings, integers, floats, and booleans. Exported struct fields (those whose names start with an upper-case letter) are written with their exact names, in declaration order; private fields are left out. Object keys from maps come out sorted. Types it can't encode produce an error.
 ```code
 // check: run
 // expect: {"Name":"Ada","Age":36,"Tags":["math"]}
@@ -474,7 +518,102 @@ A `json.Number` keeps the number's original text in its `Text` field, so large i
 --- valid | Validation and limits
 `json.Valid(text)` reports whether a string is one complete, valid JSON document. Decoding checks UTF-8, escape sequences, and number syntax, and limits nesting to 128 levels. When an object repeats a key, the last value wins.
 
-There is no decoding into structs, no field tags or custom encoders, no streaming, and no pretty-printing. Fixed-size arrays, pointers, and maps with non-`any` values such as `map[string]int` can't be encoded yet; convert them to supported types first.
+There is no automatic decoding into structs and no field tags; implement `Unmarshaler` and `Marshaler` instead. Fixed-size arrays, pointers, and maps with non-`any` values such as `map[string]int` can't be encoded yet; convert them to supported types first.
+
+--- custom | Custom encoding and decoding
+A type with a `MarshalJSON() Result<string>` method satisfies `json.Marshaler`, and `Marshal` calls that method wherever it finds such a value: at the top level, in a struct field, a map value, or an array element. An error from the method is returned unchanged, and output that isn't valid JSON is rejected. The output is compacted before it is included.
+
+For decoding, implement `UnmarshalJSON(text string) Result<bool>` (`json.Unmarshaler`), usually on a pointer receiver, and call `json.UnmarshalTo(text, &value)`. It checks that the text is valid JSON and passes it to your method, which can call `json.Unmarshal` to read the generic value.
+```code
+// check: run
+// expect: {"lat":51.50,"lon":-0.12}
+// expect: 3 4
+package main;
+
+import "io";
+import "encoding/json";
+
+struct Place { latitude float; longitude float; }
+
+func (p Place) MarshalJSON() Result<string> {
+    return Result<string>.value("{\"lat\": " + io.Sprint(p.latitude) + ", \"lon\": " + io.Sprint(p.longitude) + "}");
+}
+
+struct Point { x int; y int; }
+
+func (p *Point) UnmarshalJSON(text string) Result<bool> {
+    pair := json.Unmarshal(text).unwrap().(mixed []any);
+    if (len(pair) != 2) return Result<bool>.error("point: expected two numbers");
+    p.x = pair[0].(json.Number).Int64().unwrap();
+    p.y = pair[1].(json.Number).Int64().unwrap();
+    return Result<bool>.value(true);
+}
+
+func main() {
+    io.Println(json.Marshal(Place{51.5, -0.12}).unwrap());
+    point: Point;
+    json.UnmarshalTo("[3, 4]", &point).unwrap();
+    io.Println(point.x, " ", point.y);
+}
+```
+
+--- formatting | Formatting
+`json.MarshalIndent(value, prefix, indent)` encodes a value with one array element or object member per line. Each line after the first starts with `prefix` followed by one `indent` per level of nesting, and empty arrays and objects stay `[]` and `{}`. `json.Indent(text, prefix, indent)` does the same for existing JSON text, and `json.Compact(text)` removes all insignificant whitespace. All three return an error for invalid input.
+```code
+// check: run
+// expect: {
+// expect:   "Name": "Ada",
+// expect:   "Tags": [
+// expect:     "math"
+// expect:   ]
+// expect: }
+package main;
+
+import "io";
+import "encoding/json";
+
+struct Person { Name string; Tags []string; }
+
+func main() {
+    io.Println(json.MarshalIndent(Person{"Ada", []string{"math"}}, "", "  ").unwrap());
+}
+```
+
+--- streams | Streams
+`json.NewEncoder(out)` writes a sequence of documents, one per line, and `json.NewDecoder(in)` reads them back. They work with an `os.File`, or with any type that has a `Write(text string) Result<int>` or `Readchunk(count int) Result<[]i8>` method. `encoder.Encode(value)` writes one document; `encoder.SetIndent(prefix, indent)` switches it to indented output. `decoder.Decode()` returns the next document as `Unmarshal` would, and `decoder.More()` reports whether another one follows.
+```code
+// check: run
+// expect: 2 events, last: stop
+package main;
+
+import "io";
+import "os";
+import "encoding/json";
+
+func main() {
+    path := os.CreateTemp("events-").unwrap();
+    output := os.Open(path, os.FileMode.Write).unwrap();
+    encoder := json.NewEncoder(output);
+    encoder.Encode(map[string]any{"type": "start"}).unwrap();
+    encoder.Encode(map[string]any{"type": "stop"}).unwrap();
+    output.Close();
+
+    input := os.Open(path, os.FileMode.Read).unwrap();
+    decoder := json.NewDecoder(input);
+    count := 0;
+    last := "";
+    for (decoder.More()) {
+        event := decoder.Decode().unwrap().(map[string]any);
+        last = event["type"].(string);
+        count++;
+    }
+    input.Close();
+    os.Remove(path);
+    io.Println(count, " events, last: ", last);
+}
+```
+@after
+Documents may be separated by any whitespace, so the decoder reads newline-delimited JSON as well as concatenated documents. It reads its input in chunks and keeps only what it hasn't decoded yet. At the end of the stream, `Decode` returns an error equal to `json.EndOfInput`; a document cut off by the end of the input is a different error. After an invalid document, the decoder continues with the next one.
 
 === library/net/http
 group: Standard library

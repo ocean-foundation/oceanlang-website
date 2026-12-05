@@ -891,7 +891,7 @@ export const docs: Doc[] = [
       {
         "id": "concatenation",
         "title": "Joining arrays with +",
-        "text": "`a + b` produces a new array containing the elements of `a` followed by those of `b`. A single element can be added to either end as well: `items + 5` and `0 + items`. With `+=`, the result replaces the left-hand variable; for dynamic arrays, `items += 5` appends in place.",
+        "text": "`a + b` produces a new array containing the elements of `a` followed by those of `b`. A single element can be added to either end as well: `items + 5` and `0 + items`. Adding to a fixed-size array builds a larger one: a `[2]int` plus one element is a `[3]int`. `+=` works only on a writable dynamic array, where `items += 5` appends in place and `items += more` appends a whole array. Using `+=` on a fixed-size array is a compile error, so write `bigger := fixed + 5;` instead.",
         "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    first := []int{1, 2};\n    joined := first + []int{3, 4};\n    first += 5;\n    io.Println(joined, \" \", 0 + first);\n}",
         "note": ""
       },
@@ -919,7 +919,7 @@ export const docs: Doc[] = [
       {
         "id": "free",
         "title": "Releasing a dynamic array early",
-        "text": "A dynamic array's memory is released automatically when its variable goes out of scope. If you are finished with a large array sooner, `free(items)` releases it immediately. Assign a new value, such as `items = {};`, before using the variable again.",
+        "text": "A dynamic array's memory is released automatically when its variable goes out of scope. If you are finished with a large array sooner, `free(items)` releases it immediately and leaves the variable empty. The array must be writable storage, such as a variable or a field you can assign to. Using a local variable after freeing it is a compile error until you assign it a new value, such as `items = {};`. A closure cannot free an array or string variable it captures.",
         "code": "",
         "note": ""
       }
@@ -1340,7 +1340,7 @@ export const docs: Doc[] = [
         "text": "Most code never needs anything below arrays, but for low-level work and C interop Ocean has raw buffers. A buffer is contiguous storage with no bounds checks and no length header.",
         "code": "package main;\n\nimport \"io\";\n\nfunc fill(data buffer<int>, count int) {\n    for (i := 0; i < count; i++) {\n        data[i] = i;\n    }\n}\n\nfunc main() {\n    values := []int{0, 0, 0, 0};\n    fill(values.data, len(values));\n    io.Println(values[3]);\n}",
         "note": "",
-        "after": "Indexing a buffer is never checked, so going out of range corrupts memory instead of stopping the program. A buffer's length is not passed along with it: a function that receives a buffer needs a separate count. Every array has a `.data` field that gives a raw buffer view of its elements.\n\nRuntime `buffer<T, n>` allocations and `buffer<T>{…}` literals are block-scoped stack views that live until the end of the enclosing block (repeated evaluations inside a loop do not invalidate earlier live views in the same block). Directly returning a stack-allocated buffer (`return buf;`) emits a compiler warning.",
+        "after": "Indexing a buffer is never checked, so going out of range corrupts memory instead of stopping the program. A buffer's length is not passed along with it: a function that receives a buffer needs a separate count. Every array has a `.data` field that gives a raw buffer view of its elements.\n\nPassing a sized buffer to a parameter, whether that parameter is `buffer<T>` or `buffer<T, 4>`, does not copy it. The function works on the caller's storage, so its element writes are visible to the caller, and the caller still owns the buffer. A `range` loop works over sized buffers, both `buffer<T, 4>` and runtime-sized `buffer<T, n>`, but not over unsized `buffer<T>`.\n\nRuntime `buffer<T, n>` allocations and `buffer<T>{…}` literals are block-scoped stack views that live until the end of the enclosing block (repeated evaluations inside a loop do not invalidate earlier live views in the same block). Directly returning a stack-allocated buffer (`return buf;`) emits a compiler warning.",
         "table": {
           "headers": [
             "Type",
@@ -1532,10 +1532,10 @@ export const docs: Doc[] = [
       {
         "id": "operands",
         "title": "Reading and writing variables",
-        "text": "Write `${name}` to refer to an Ocean variable. Each placeholder is a memory operand for the variable's storage, not a register or a copied value, so use an instruction of the matching width. The variable must be an initialized scalar (a number, boolean, or pointer); collections, structs, and expressions can't be operands.",
+        "text": "Write `${name}` to refer to an Ocean variable. Each placeholder is a memory operand of the variable's width, not a register, so use an instruction of the matching width. The variable must be an initialized scalar (a number, boolean, or pointer); collections, structs, and expressions can't be operands.",
         "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    value := 7;\n    asm x86_64 {\n        mov rax, ${value}\n        add rax, 3\n        mov ${value}, rax\n    }\n    io.Println(value);\n}",
         "note": "",
-        "after": "On AArch64 and RISC-V, a block can refer to at most four distinct variables; x86-64 has no such limit. Using the same variable several times counts once. WebAssembly blocks do not support operands yet."
+        "after": "On AArch64 and RISC-V, a block can refer to at most four distinct variables; x86-64 has no such limit. Using the same variable several times counts once. WebAssembly blocks do not support operands yet.\n\nOn x86-64, each operand is a stack slot that holds a copy of the variable during the block and is written back afterwards. If the block also changes the variable's own storage through a pointer, that change wins over anything written to the slot."
       },
       {
         "id": "rules",
@@ -1741,7 +1741,7 @@ export const docs: Doc[] = [
         "text": "For a `main` package, `ocean build` produces an executable named after the package directory, or the name given with `-o`. For any other package it produces a native library object, `<package>.o`, which can be linked into other programs; its `extern func` definitions are the functions C code can call (see C interop). If compilation or linking fails, the previous output file is left untouched.",
         "code": "",
         "note": "",
-        "after": "Static linking needs static versions of the system libraries (and of libffi or libcurl if your program uses them) to be installed; otherwise the link fails. It only applies to `main` packages.\n\nOn Windows, and when cross-compiling to macOS with the bundled `ld64.lld` linker (which does not support relocatable links), library objects are emitted as indexed archives. When building against a managed target, Ocean invokes its bundled `llvm-ar`; otherwise it expects `llvm-ar` to be available on your `PATH`.",
+        "after": "A variable set with `-X` must be declared as `string` or initialized with a string literal; anything else is an error. Its original initializer is skipped, so any call in it never runs.\n\nStatic linking needs static versions of the system libraries (and of libffi or libcurl if your program uses them) to be installed; otherwise the link fails. It only applies to `main` packages.\n\nOn Windows, and when cross-compiling to macOS with the bundled `ld64.lld` linker (which does not support relocatable links), library objects are emitted as indexed archives. When building against a managed target, Ocean invokes its bundled `llvm-ar`; otherwise it expects `llvm-ar` to be available on your `PATH`.",
         "table": {
           "headers": [
             "Option",
@@ -1763,6 +1763,10 @@ export const docs: Doc[] = [
             [
               "`--static`, `-s`",
               "Link the executable statically (also accepted by `run`)"
+            ],
+            [
+              "`-ldflags \"-X importpath.name=value\"`",
+              "Replace a package-level string variable's initializer with `value`"
             ]
           ]
         }
@@ -1990,7 +1994,7 @@ export const docs: Doc[] = [
         "code": "module github.com/example/application\n\nocean 0.1\n\nrequire (\n    github.com/example/collections v1.2.3\n)\n\nreplace github.com/example/collections => ../collections",
         "note": "",
         "lang": "ocean.mod",
-        "after": "`module` names the module. `ocean` records the language version. `require` lists dependencies and the version of each, which is a Git tag or branch name. `replace` substitutes a different source for a dependency: a local directory (which must contain its own `ocean.mod`) or another module and version. `require` and `replace` can be written on one line or as parenthesized blocks. Paths may be quoted, and `//` starts a comment. A `go <version>` directive is an error."
+        "after": "`module` names the module. `ocean` records the language version. `require` lists dependencies and the version of each, which is a Git tag or branch name. `replace` substitutes a different source for a dependency: a local directory (which must contain its own `ocean.mod`) or another module and version. Only the root module's `replace` directives take effect, and they apply to every module in the build, including dependencies of dependencies. A dependency's own `replace` lines are ignored. `require` and `replace` can be written on one line or as parenthesized blocks. Paths may be quoted, and `//` starts a comment. A `go <version>` directive is an error."
       },
       {
         "id": "external",
@@ -2110,6 +2114,42 @@ export const docs: Doc[] = [
         "note": ""
       },
       {
+        "id": "benchmarks",
+        "title": "Benchmarks",
+        "text": "`testing.Benchmark(f)` measures how long some code takes. `f` receives a `*testing.B` and runs the code `b.N` times; the benchmark calls it with larger and larger `N` until one round lasts about a second, then returns a `testing.BenchmarkResult`. Inside a test, `t.Benchmark(name, f)` does the same and logs the result, which `ocean test -v` shows:",
+        "code": "func TestJoinSpeed(t *testing.T) {\n    parts := []string{\"a\", \"b\", \"c\"};\n    t.Benchmark(\"Join\", func(b *testing.B) {\n        for (i := 0; i < b.N; i++) strings.Join(parts, \",\");\n    });\n}",
+        "note": "",
+        "after": "The function passed to `Benchmark` gets copies of the variables it captures, so update outside state through a pointer. `ocean test` doesn't yet find `Benchmark…` functions on its own or take a `-bench` option, so call benchmarks from a test as shown. They count toward the test timeout.",
+        "table": {
+          "headers": [
+            "API",
+            "Effect"
+          ],
+          "rows": [
+            [
+              "`b.N`",
+              "How many times to run the measured code in this round"
+            ],
+            [
+              "`b.ResetTimer()`, `b.StopTimer()`, `b.StartTimer()`",
+              "Leave setup work out of the measurement"
+            ],
+            [
+              "`b.SetBytes(n)`",
+              "Bytes processed per iteration, for a throughput figure"
+            ],
+            [
+              "`testing.BenchmarkFor(duration, f)`",
+              "Benchmark with a different target time, in nanoseconds"
+            ],
+            [
+              "`result.NsPerOp()`, `result.MBPerSec()`, `result.String()`",
+              "Read the result: time per iteration, throughput, or both as text"
+            ]
+          ]
+        }
+      },
+      {
         "id": "running",
         "title": "Running tests",
         "text": "`ocean test` with no location tests the current directory. Pass several locations to test several packages, or use `./...` to include every package below a directory.",
@@ -2173,7 +2213,7 @@ export const docs: Doc[] = [
       {
         "id": "server",
         "title": "The language server",
-        "text": "`ocean check --lsp` runs a Language Server Protocol server over standard input and output. Any editor with a generic LSP client can use it: configure the command `ocean` with the arguments `check` and `--lsp`, for files ending in `.oc`.\n\nIt provides diagnostics as you type (including for unsaved files), hover with resolved types, go to definition and find references across files and packages, rename, and completion of local names, fields, methods, enum variants, and package members. After `extern.`, it completes the file's `extern` declarations and the package's `extern func`s, and it leaves `extern func`s out of bare-name completion, since they can only be called with `extern.`. Completing the name of a package you haven't imported yet adds the import for you.",
+        "text": "`ocean check --lsp` runs a Language Server Protocol server over standard input and output. Any editor with a generic LSP client can use it: configure the command `ocean` with the arguments `check` and `--lsp`, for files ending in `.oc`.\n\nIt provides diagnostics as you type (including for unsaved files), hover with resolved types, go to definition and find references across files and packages, rename, and completion of local names, fields, methods, enum variants, and package members. After `extern.`, it completes the file's `extern` declarations and the package's `extern func`s, and it leaves `extern func`s out of bare-name completion, since they can only be called with `extern.`. Completing the name of a package you haven't imported yet adds the import for you.\n\nRename works on symbols declared in the current module or in a local `replace` directory. Downloaded dependencies and the standard library cannot be renamed. Find references and rename search the package you are editing and the packages it loads, so a sibling package that imports a local replacement is updated only if that package is loaded. On Windows, which has no `fork`, each analysis runs in a separately launched worker process that receives your unsaved changes.",
         "code": "",
         "note": ""
       },
@@ -2644,7 +2684,7 @@ export const docs: Doc[] = [
     "slug": "library/os/exec",
     "group": "Standard library",
     "title": "os/exec",
-    "description": "Run other programs, pass them arguments, input, and environment variables, capture their output, or run them in the background.",
+    "description": "Run other programs, pass them arguments, input, and environment variables, capture their output, chain them, limit how long they run, or run them in the background.",
     "sections": [
       {
         "id": "command",
@@ -2704,9 +2744,25 @@ export const docs: Doc[] = [
         "after": "After the process finishes, `ExitCode` holds its exit status, or -1 if a signal ended it; `Signal` then holds the signal number (Linux and macOS only). Waiting again returns the same result. `Wait`, `Poll`, and `Kill` panic on an uninitialized `Process`. `Kill` returns an error if the process has already finished and been collected. Always call `Wait` eventually, even after `Kill`, to release the process. Keep the `Process` in a variable and call its methods on that variable."
       },
       {
+        "id": "timeouts",
+        "title": "Timeouts and cancellation",
+        "text": "Set `Timeout` (in nanoseconds) on a command to limit how long it may run. If it is still running when the time is up, it is killed and `Run` returns the error `exec: command timed out`, with `ExitCode` set to -1. For a command started with `Start`, the same limit applies to `Wait`, and `process.WaitTimeout(duration)` adds a limit to a single wait.",
+        "code": "package main;\n\nimport \"io\";\nimport \"os/exec\";\nimport \"time\";\n\nfunc main() {\n    command := exec.Command(\"sleep\", \"10\");\n    command.Timeout = 100 * time.Millisecond;\n    io.Println(command.Run().error());\n}",
+        "note": "",
+        "after": "To stop a command from another thread, give it an `exec.Cancellation` through the `Cancel` field and call `cancel.Cancel()`. The command is killed and its `Run` or `Wait` returns `exec: command canceled`. Keep the cancellation in one place and pass its address; one cancellation can stop several commands, and canceling is permanent. `Output` and `CombinedOutput` don't support `Timeout` or `Cancel` yet: with either set, they return an error without starting the program.\n\nOnce a command starts in the background, through `Start` or through `Run` with a `Timeout` or `Cancel`, its `Process` field holds the running process as an `Optional<exec.Process>`. It shares its state with the `Process` that `Start` returns. In the rare case that the program can't be killed when its time runs out, `Run` returns immediately with an error ending in `and the process could not be killed`. The program may still be running, so stop and release it through `command.Process`: call `Kill()`, then `Wait()`."
+      },
+      {
+        "id": "pipelines",
+        "title": "Pipelines",
+        "text": "`exec.Pipeline(&first, &second, …)` runs commands one after another, giving each the previous command's output as its standard input, and returns the output of the last one, like `first | second` in a shell. Only the first command may have `SetStdin` input. If a command fails, the error names it, as in `exec: pipeline command 2: …`.",
+        "code": "package main;\n\nimport \"io\";\nimport \"os/exec\";\n\nfunc main() {\n    list := exec.Command(\"printf\", \"cherry\\napple\\nbanana\\n\");\n    sorted := exec.Command(\"sort\");\n    upper := exec.Command(\"tr\", \"a-z\", \"A-Z\");\n    io.Print(exec.Pipeline(&list, &sorted, &upper).unwrap());\n}",
+        "note": "",
+        "after": "The commands don't run at the same time: each one finishes before the next starts, and its output is held in memory in between. Every stage must therefore end on its own; a command that waits for more input than it is given never finishes."
+      },
+      {
         "id": "limits",
         "title": "Limitations",
-        "text": "Captured output is collected in temporary files, so commands that produce a lot of output can't deadlock, but there is no size limit. A started process can't have its output captured, and there are no pipes between processes or timeouts; use `Poll` and `Kill` to stop a command that runs too long. `os/exec` works on Linux, macOS, and Windows, but not on WebAssembly.",
+        "text": "Captured output is collected in temporary files, so commands that produce a lot of output can't deadlock, but there is no size limit. A started process can't have its output captured, and `Pipeline` stages run in turn rather than through real pipes. `os/exec` works on Linux, macOS, and Windows, but not on WebAssembly.",
         "code": "",
         "note": ""
       }
@@ -2716,12 +2772,12 @@ export const docs: Doc[] = [
     "slug": "library/encoding/json",
     "group": "Standard library",
     "title": "encoding/json",
-    "description": "Encode Ocean values as JSON text and decode JSON into dynamic values.",
+    "description": "Encode Ocean values as JSON text, decode JSON into dynamic values, format documents, and read or write streams of them.",
     "sections": [
       {
         "id": "marshal",
         "title": "Encoding",
-        "text": "`json.Marshal(value)` returns the JSON text for a value as a `Result<string>`. It handles `null`, booleans, strings, integers, finite floats, structs, `map[string]any`, `mixed []any`, and dynamic arrays of strings, integers, floats, and booleans. Struct fields are written with their exact names, including private ones; object keys from maps come out sorted. Types it can't encode produce an error.",
+        "text": "`json.Marshal(value)` returns the JSON text for a value as a `Result<string>`. It handles `null`, booleans, strings, integers, finite floats, structs, `map[string]any`, `mixed []any`, and dynamic arrays of strings, integers, floats, and booleans. Exported struct fields (those whose names start with an upper-case letter) are written with their exact names, in declaration order; private fields are left out. Object keys from maps come out sorted. Types it can't encode produce an error.",
         "code": "package main;\n\nimport \"io\";\nimport \"encoding/json\";\n\nstruct Person {\n    Name string;\n    Age int;\n    Tags []string;\n}\n\nfunc main() {\n    io.Println(json.Marshal(Person{\"Ada\", 36, []string{\"math\"}}).unwrap());\n}",
         "note": ""
       },
@@ -2742,9 +2798,31 @@ export const docs: Doc[] = [
       {
         "id": "valid",
         "title": "Validation and limits",
-        "text": "`json.Valid(text)` reports whether a string is one complete, valid JSON document. Decoding checks UTF-8, escape sequences, and number syntax, and limits nesting to 128 levels. When an object repeats a key, the last value wins.\n\nThere is no decoding into structs, no field tags or custom encoders, no streaming, and no pretty-printing. Fixed-size arrays, pointers, and maps with non-`any` values such as `map[string]int` can't be encoded yet; convert them to supported types first.",
+        "text": "`json.Valid(text)` reports whether a string is one complete, valid JSON document. Decoding checks UTF-8, escape sequences, and number syntax, and limits nesting to 128 levels. When an object repeats a key, the last value wins.\n\nThere is no automatic decoding into structs and no field tags; implement `Unmarshaler` and `Marshaler` instead. Fixed-size arrays, pointers, and maps with non-`any` values such as `map[string]int` can't be encoded yet; convert them to supported types first.",
         "code": "",
         "note": ""
+      },
+      {
+        "id": "custom",
+        "title": "Custom encoding and decoding",
+        "text": "A type with a `MarshalJSON() Result<string>` method satisfies `json.Marshaler`, and `Marshal` calls that method wherever it finds such a value: at the top level, in a struct field, a map value, or an array element. An error from the method is returned unchanged, and output that isn't valid JSON is rejected. The output is compacted before it is included.\n\nFor decoding, implement `UnmarshalJSON(text string) Result<bool>` (`json.Unmarshaler`), usually on a pointer receiver, and call `json.UnmarshalTo(text, &value)`. It checks that the text is valid JSON and passes it to your method, which can call `json.Unmarshal` to read the generic value.",
+        "code": "package main;\n\nimport \"io\";\nimport \"encoding/json\";\n\nstruct Place { latitude float; longitude float; }\n\nfunc (p Place) MarshalJSON() Result<string> {\n    return Result<string>.value(\"{\\\"lat\\\": \" + io.Sprint(p.latitude) + \", \\\"lon\\\": \" + io.Sprint(p.longitude) + \"}\");\n}\n\nstruct Point { x int; y int; }\n\nfunc (p *Point) UnmarshalJSON(text string) Result<bool> {\n    pair := json.Unmarshal(text).unwrap().(mixed []any);\n    if (len(pair) != 2) return Result<bool>.error(\"point: expected two numbers\");\n    p.x = pair[0].(json.Number).Int64().unwrap();\n    p.y = pair[1].(json.Number).Int64().unwrap();\n    return Result<bool>.value(true);\n}\n\nfunc main() {\n    io.Println(json.Marshal(Place{51.5, -0.12}).unwrap());\n    point: Point;\n    json.UnmarshalTo(\"[3, 4]\", &point).unwrap();\n    io.Println(point.x, \" \", point.y);\n}",
+        "note": ""
+      },
+      {
+        "id": "formatting",
+        "title": "Formatting",
+        "text": "`json.MarshalIndent(value, prefix, indent)` encodes a value with one array element or object member per line. Each line after the first starts with `prefix` followed by one `indent` per level of nesting, and empty arrays and objects stay `[]` and `{}`. `json.Indent(text, prefix, indent)` does the same for existing JSON text, and `json.Compact(text)` removes all insignificant whitespace. All three return an error for invalid input.",
+        "code": "package main;\n\nimport \"io\";\nimport \"encoding/json\";\n\nstruct Person { Name string; Tags []string; }\n\nfunc main() {\n    io.Println(json.MarshalIndent(Person{\"Ada\", []string{\"math\"}}, \"\", \"  \").unwrap());\n}",
+        "note": ""
+      },
+      {
+        "id": "streams",
+        "title": "Streams",
+        "text": "`json.NewEncoder(out)` writes a sequence of documents, one per line, and `json.NewDecoder(in)` reads them back. They work with an `os.File`, or with any type that has a `Write(text string) Result<int>` or `Readchunk(count int) Result<[]i8>` method. `encoder.Encode(value)` writes one document; `encoder.SetIndent(prefix, indent)` switches it to indented output. `decoder.Decode()` returns the next document as `Unmarshal` would, and `decoder.More()` reports whether another one follows.",
+        "code": "package main;\n\nimport \"io\";\nimport \"os\";\nimport \"encoding/json\";\n\nfunc main() {\n    path := os.CreateTemp(\"events-\").unwrap();\n    output := os.Open(path, os.FileMode.Write).unwrap();\n    encoder := json.NewEncoder(output);\n    encoder.Encode(map[string]any{\"type\": \"start\"}).unwrap();\n    encoder.Encode(map[string]any{\"type\": \"stop\"}).unwrap();\n    output.Close();\n\n    input := os.Open(path, os.FileMode.Read).unwrap();\n    decoder := json.NewDecoder(input);\n    count := 0;\n    last := \"\";\n    for (decoder.More()) {\n        event := decoder.Decode().unwrap().(map[string]any);\n        last = event[\"type\"].(string);\n        count++;\n    }\n    input.Close();\n    os.Remove(path);\n    io.Println(count, \" events, last: \", last);\n}",
+        "note": "",
+        "after": "Documents may be separated by any whitespace, so the decoder reads newline-delimited JSON as well as concatenated documents. It reads its input in chunks and keeps only what it hasn't decoded yet. At the end of the stream, `Decode` returns an error equal to `json.EndOfInput`; a document cut off by the end of the input is a different error. After an invalid document, the decoder continues with the next one."
       }
     ]
   },
@@ -2904,6 +2982,18 @@ export const docs: Doc[] = [
             [
               "`Headless: true`",
               "Don't use the terminal at all (useful for tests and command-only programs)"
+            ],
+            [
+              "`Paste: true`",
+              "Deliver each paste as one `PasteMsg` instead of a stream of key presses"
+            ],
+            [
+              "`Focus: true`",
+              "Send `FocusMsg` when the terminal window gains or loses focus"
+            ],
+            [
+              "`KeyboardEnhancements: true`",
+              "Ask the terminal for the kitty keyboard protocol, which reports keys such as `ctrl+i` and `esc` unambiguously; terminals without it ignore the request"
             ]
           ]
         }
@@ -2914,7 +3004,7 @@ export const docs: Doc[] = [
         "text": "",
         "code": "",
         "note": "",
-        "after": "For printable characters, `Key` is `rune` and `Text` holds the character. Other key names include `enter`, `tab`, `backspace`, `esc`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `insert`, `delete`, `shift+tab`, `f1` to `f12`, and `ctrl+a` to `ctrl+z`. In raw mode Ctrl+C is an ordinary key, so handle `ctrl+c` if you want it to quit.\n\nMouse actions are `press`, `release`, `motion` (while a button is held), and `scroll`. Buttons are `left`, `middle`, `right`, or `none`; for scrolling, `Button` gives the direction: `up`, `down`, `left`, or `right`. Coordinates count from the top-left corner of the whole terminal.",
+        "after": "For printable characters, `Key` is `rune` and `Text` holds the character. Other key names include `enter`, `tab`, `backspace`, `esc`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`, `insert`, `delete`, `shift+tab`, `f1` to `f12`, and `ctrl+a` to `ctrl+z`. In raw mode Ctrl+C is an ordinary key, so handle `ctrl+c` if you want it to quit.\n\nKeys pressed with modifiers get `ctrl+`, `shift+`, or `super+` in front of their name, in that order, such as `ctrl+up`, `shift+f5`, `ctrl+delete`, or `ctrl+shift+a`; Alt sets the `Alt` field instead. Most terminals report modifiers for arrow, navigation, and function keys. With `KeyboardEnhancements`, terminals that support it also report combinations such as `ctrl+shift+a` and `ctrl+enter`, and tell `ctrl+i` apart from `tab`.\n\nWith `KeyboardEnhancements`, Shift with a printable key usually still arrives as a `rune` key whose `Text` is the shifted character, such as `A` or `!`. If the terminal doesn't report the shifted character and the key isn't a letter, the key is `shift+rune` and `Text` holds the unshifted character, so check for both names if you handle shifted symbols. Keypad keys report the same names as the main keyboard: digits and operators such as `+` are `rune` keys, and the keypad's arrow and navigation keys are `left`, `right`, `up`, `down`, `home`, `end`, `pgup`, `pgdown`, `insert`, and `delete`.\n\nMouse actions are `press`, `release`, `motion` (while a button is held), and `scroll`. Buttons are `left`, `middle`, `right`, or `none`; for scrolling, `Button` gives the direction: `up`, `down`, `left`, or `right`. Coordinates count from the top-left corner of the whole terminal.\n\nViews are clipped to the terminal width, which depends on how many columns each character takes. Accents and other combining marks take none, and East Asian wide characters and emoji take two, including emoji built from several characters, such as flags, skin tones, and families. Terminals don't all agree on emoji widths, so leave some slack in tightly aligned layouts.",
         "table": {
           "headers": [
             "Message",
@@ -2932,6 +3022,14 @@ export const docs: Doc[] = [
             [
               "`tui.WindowSizeMsg`",
               "`Width`, `Height`: sent at startup and whenever the terminal is resized"
+            ],
+            [
+              "`tui.PasteMsg`",
+              "`Text`: the pasted text, exactly as pasted (with `Paste: true`)"
+            ],
+            [
+              "`tui.FocusMsg`",
+              "`Focused`: whether the terminal now has focus (with `Focus: true`)"
             ],
             [
               "`tui.EOFMsg`",
@@ -3091,7 +3189,7 @@ export const docs: Doc[] = [
         "text": "",
         "code": "",
         "note": "",
-        "after": "Killing is cooperative: the target stops the next time it starts a function call, begins a loop iteration, or waits in `Yield`, `Await`, or a `sync` wait, and its deferred calls run. A thread blocked inside a long native call or assembly block stops only once that returns. `Return` and `Kill` are not panics and cannot be recovered. An unrecovered panic in any thread ends the whole program.",
+        "after": "Killing is cooperative: the target stops the next time it starts a function call, begins a loop iteration, or waits in `Yield`, `Await`, or a `sync` wait, and its deferred calls run. A thread blocked inside a long native call or assembly block stops only once that returns. `Return` and `Kill` are not panics and cannot be recovered. If a deferred call panics while the thread is ending, a deferred `recover` can still catch that panic, but the thread goes on ending afterwards: code after the interrupted call never runs. An unrecovered panic in any thread ends the whole program.",
         "table": {
           "headers": [
             "Function",
@@ -3149,7 +3247,7 @@ export const docs: Doc[] = [
       {
         "id": "rules",
         "title": "Using them correctly",
-        "text": "Both types work as soon as they are declared; no initialization is needed. Their methods use pointer receivers, and they must stay at a fixed location: never copy a mutex or wait group after you start using it, and pass it to functions as a pointer. A closure given to `threads.Spawn` copies what it captures, so capture a pointer to the mutex or wait group rather than the object itself. A wait group can be reused only after every earlier `Wait` call has returned.\n\nBoth `Mutex` and `WaitGroup` provide `Destroy()` and `Close()` to release their native resources explicitly once all threads have finished using the object. Calling `Destroy()` or `Close()` more than once, or calling any other method on a closed object, panics. Process shutdown cleans up any objects that are still open.",
+        "text": "Both types work as soon as they are declared; no initialization is needed. Their methods use pointer receivers, and they must stay at a fixed location: never copy a mutex or wait group after you start using it, and pass it to functions as a pointer. A closure given to `threads.Spawn` copies what it captures, so capture a pointer to the mutex or wait group rather than the object itself. A wait group can be reused only after every earlier `Wait` call has returned.\n\nBoth `Mutex` and `WaitGroup` provide `Destroy()` and `Close()` to release their native resources explicitly once all threads have finished using the object. Calling `Destroy()` or `Close()` more than once, or calling any other method on a closed object, panics with `synchronization object is closed`. Closing an object also wakes any thread still blocked in its `Lock` or `Wait`, and that call raises the same panic. The panic is recoverable. Process shutdown cleans up any objects that are still open.",
         "code": "",
         "note": ""
       }
@@ -3220,7 +3318,7 @@ export const docs: Doc[] = [
         "text": "",
         "code": "",
         "note": "",
-        "after": "`Split` with an empty separator splits the text into UTF-8 characters, and splitting an empty string gives one empty string. `SplitN` returns at most `limit` pieces, the last holding the rest of the text. `Fields` drops empty pieces, and `Lines` removes a `\\r` before each newline and doesn't produce a trailing empty line. `Cut` returns the text before and after the first separator and whether it was found.\n\n`Replace` replaces at most `limit` matches, or all of them when `limit` is negative. `ToLower`, `ToUpper`, `EqualFold`, `TrimSpace`, and `Fields` only understand ASCII; use the `unicode` package for other characters.",
+        "after": "`Split` with an empty separator splits the text into UTF-8 characters, and splitting an empty string gives one empty string. `SplitN` returns at most `limit` pieces, the last holding the rest of the text. `Fields` drops empty pieces, and `Lines` removes a `\\r` before each newline and doesn't produce a trailing empty line. `Cut` returns the text before and after the first separator and whether it was found.\n\n`Replace` replaces at most `limit` matches, or all of them when `limit` is negative. `Repeat(text, count)` panics if `count` is negative or the result would be too long to represent. `ToLower`, `ToUpper`, `EqualFold`, `TrimSpace`, and `Fields` only understand ASCII; use the `unicode` package for other characters.",
         "table": {
           "headers": [
             "Group",
@@ -3287,7 +3385,7 @@ export const docs: Doc[] = [
     "slug": "library/sort",
     "group": "Standard library",
     "title": "sort",
-    "description": "Sort dynamic arrays of numbers, strings, or any type, and search sorted data.",
+    "description": "Sort dynamic arrays of numbers, strings, or any type, stably or in place, and search sorted data.",
     "sections": [
       {
         "id": "sorting",
@@ -3295,12 +3393,12 @@ export const docs: Doc[] = [
         "text": "`sort.Ints`, `sort.Floats`, and `sort.Strings` sort a dynamic array in place, so pass a pointer to it. For any other element type, or a different order, `sort.Slice` takes a function that reports whether its first argument belongs before its second. Generic functions need their type argument written out, as in `sort.Slice<Person>`.",
         "code": "package main;\n\nimport \"io\";\nimport \"sort\";\n\nstruct Person { name string; age int; }\n\nfunc main() {\n    numbers := []int{3, 1, 5, 2};\n    sort.Ints(&numbers);\n    io.Println(numbers);\n\n    people := []Person{{\"Ada\", 36}, {\"Lin\", 28}};\n    sort.Slice<Person>(&people, func(a Person, b Person) bool { return a.age < b.age; });\n    for (_, person := range people) io.Println(person.name, \" \", person.age);\n}",
         "note": "",
-        "after": "The sort is stable: elements that compare equal keep their original order, so you can sort by one key and then by another. It takes O(n log n) time and uses a temporary copy of the array. Strings sort by byte value, so upper-case letters come before lower-case ones. `sort.IsSorted<T>(items, less)` checks an order, and `sort.Reverse<T>(&items)` reverses an array in place."
+        "after": "The sort is stable: elements that compare equal keep their original order, so you can sort by one key and then by another. It takes O(n log n) time and uses a temporary copy of the array. `sort.Unstable<T>(&items, less)` sorts in place without that copy, also in O(n log n) time, but equal elements may change order. Strings sort by byte value, so upper-case letters come before lower-case ones. `sort.Floats` puts NaN values first, before every other number. `sort.IsSorted<T>(items, less)` checks an order, and `sort.Reverse<T>(&items)` reverses an array in place."
       },
       {
         "id": "searching",
         "title": "Searching",
-        "text": "`sort.SearchInts(items, value)` and `sort.SearchStrings(items, value)` find a value in a sorted array by binary search. They return its index, or the index where it would be inserted to keep the array sorted. For other searches, `sort.Search(n, found)` returns the first index from 0 to `n` for which `found(index)` is true, assuming it is false up to some point and true after it. For data that isn't sorted, `sort.LinearSearch(n, found)` checks each index from 0 in turn and returns the first one for which `found(index)` is true, or -1 if there is none.",
+        "text": "`sort.SearchInts(items, value)`, `sort.SearchFloats(items, value)`, and `sort.SearchStrings(items, value)` find a value in a sorted array by binary search. They return its index, or the index where it would be inserted to keep the array sorted. `sort.SearchSlice<T>(items, value, less)` does the same for any element type, using the `less` function the array was sorted with. For other searches, `sort.Search(n, found)` returns the first index from 0 to `n` for which `found(index)` is true, assuming it is false up to some point and true after it. For data that isn't sorted, `sort.LinearSearch(n, found)` checks each index from 0 in turn and returns the first one for which `found(index)` is true, or -1 if there is none.",
         "code": "package main;\n\nimport \"io\";\nimport \"sort\";\n\nfunc main() {\n    items := []int{10, 20, 30, 40};\n    io.Println(sort.SearchInts(items, 30), \" \", sort.SearchInts(items, 99));\n\n    unsorted := []int{7, 3, 9};\n    io.Println(sort.LinearSearch(len(unsorted), func(i int) bool { return unsorted[i] == 3; }), \" \",\n        sort.LinearSearch(len(unsorted), func(i int) bool { return unsorted[i] == 5; }));\n}",
         "note": ""
       }
