@@ -115,13 +115,17 @@ export const docs: Doc[] = [
       {
         "id": "next",
         "title": "Where to go next",
-        "text": "Read the language guide in order: it starts with the basic syntax and builds up to generics, memory, and C interop. If you prefer to learn by doing, the tutorial walks through a complete interactive program.",
+        "text": "Read the language guide in order: it starts with the basic syntax and builds up to generics, memory, and inline assembly. The C interop section that follows it covers calling C libraries and calling Ocean from C. If you prefer to learn by doing, the tutorial walks through a complete interactive program.",
         "code": "",
         "note": "",
         "links": [
           {
             "label": "Language guide: syntax basics",
             "href": "/docs/language/basics/"
+          },
+          {
+            "label": "C interop: calling C functions",
+            "href": "/docs/c-interop/calling-c/"
           },
           {
             "label": "Tutorial: build a checklist app",
@@ -320,6 +324,22 @@ export const docs: Doc[] = [
               "32-bit (single-precision) floating point"
             ],
             [
+              "`f16`, `bf16`",
+              "16-bit floating point: IEEE half precision, and bfloat16"
+            ],
+            [
+              "`f128`",
+              "128-bit (quadruple-precision) floating point"
+            ],
+            [
+              "`f80`",
+              "x87 80-bit extended precision (x86 targets only)"
+            ],
+            [
+              "`complex<T>`, `complex64`, `complex128`",
+              "Complex number with real and imaginary parts of float type `T`"
+            ],
+            [
               "`bool`",
               "`true` or `false`"
             ],
@@ -351,6 +371,22 @@ export const docs: Doc[] = [
         "text": "Integer literals can be used wherever a float is expected, so `x: float = 2`, `measure(3)`, and `if (depth == 0)` all work with float values. In arithmetic and comparisons, an integer variable can also be combined with a float: `1.5 * n` produces a float. Arithmetic between two integers stays an integer, and integer division truncates toward zero, so `7 / 2` is `3` and `-7 / 2` is `-3`.\n\nTo store an integer variable in a float variable (or the reverse), cast it explicitly. The remainder operator `%` and the bitwise operators work only on integers.\n\nA floating-point literal takes the expected width. For example, `depth: f32 = 1.5;` uses `f32`, and `depth := 1.5;` infers `float` (`f64`). An `f32` value widens to `float` automatically. Narrowing an already-typed `f64` value requires a cast.",
         "code": "",
         "note": ""
+      },
+      {
+        "id": "float-types",
+        "title": "Other float widths",
+        "text": "Besides `f32` and `float`, Ocean has the float types C libraries and machine learning code use. `f16` is IEEE half precision (C's `_Float16`) and `bf16` is bfloat16 (C's `__bf16`): both take 2 bytes. Their arithmetic is done in `f32` and each result is rounded back to 16 bits. `f128` is IEEE quadruple precision (C's `_Float128`) on every target, and `f80` is the x87 80-bit extended format, which exists only on x86 targets. Both take 16 bytes. They use the hardware where it has them (x87 for `f80`) and software routines from the C toolchain otherwise.",
+        "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    third: f128 = 1;\n    third /= 3;                 // computed with 113 bits of precision\n    small: f16 = 0.1;\n    io.Println(third, small + 1, sizeof(f128));\n    io.Println(io.FormatFloat128(third));\n}",
+        "note": "",
+        "after": "Mixing two float types gives the wider one, so `f16` with `f32` is `f32` and `float` with `f128` is `f128`. `f16` with `bf16` gives `f32`, which holds both exactly. An untyped literal next to an `f80` or `f128` value takes that type and keeps its full precision, so `x: f128 = 0.1;` is the `f128` closest to 0.1, not the `float` 0.1 widened.\n\n`io.Println` prints every float type with two decimal places, as it does `float`. To see all the digits, use the `io.FormatFloat` function for the type, such as `io.FormatFloat128`, and parse text back with the matching `io.ParseFloat` function. `f80` exists only on x86 targets, so code that uses it belongs in a `target x86_64` block if the package also builds elsewhere."
+      },
+      {
+        "id": "complex",
+        "title": "Complex numbers",
+        "text": "`complex<T>` is a complex number whose real and imaginary parts have the float type `T` (any float type except `bf16`). `complex128` is `complex<float>` and `complex64` is `complex<f32>`. Build one with `complex(re, im)` and take it apart with `real(z)` and `imag(z)`.",
+        "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    a := complex(3.0, 4.0);         // complex128: 3 + 4i\n    b := a * complex(0.0, 1.0);     // multiply by i\n    io.Println(real(b), imag(b), a == complex(3.0, 4.0));\n    io.Println(a / 2.0);\n}",
+        "note": "",
+        "after": "`+`, `-`, `*`, `/`, and unary `-` work on two complex numbers of the same type, or on a complex number and a value of its part type, which counts as a number with no imaginary part. `==` and `!=` compare both parts; complex numbers have no ordering. A real literal assigned to a complex variable becomes its real part, so `z: complex128 = 2.5;` is `2.5 + 0i`. Convert between complex types with `->`, which also turns a real value into a complex one.\n\nA complex number is the built-in struct `struct complex<T> { re T; im T; }`, so its fields `re` and `im` are visible and it can be a map key. `io.Println` prints it as `(re+imi)`, such as `(1.50-2.00i)`, and the `math/cmplx` package has square roots, logarithms, powers, and trigonometry for `complex128`. It is laid out and passed exactly like C's `double _Complex` and the other C complex types."
       },
       {
         "id": "casts",
@@ -409,12 +445,20 @@ export const docs: Doc[] = [
         "title": "Global variables",
         "text": "A variable declared outside any function is a global. It is visible in every file of its package, and exported to other packages if its name is capitalized. Globals are set up before `main` runs: first every global receives its default value, then their initializers run. Packages you import are initialized before your package. Within a package, files are processed in filename order and globals in the order they are declared.\n\nBecause of this order, an initializer that reads a global declared later sees that global's default value, not its eventual value. Give such globals explicit types.",
         "code": "",
-        "note": "Ocean has no constant declarations yet. Standard-library values such as `math.Pi` and `time.Second` are ordinary exported globals that are treated as constants by convention: don't assign to them."
+        "note": ""
+      },
+      {
+        "id": "const",
+        "title": "Constant globals",
+        "text": "Write `const` before a global's type to make it immutable: `MaxUsers: const int = 100;`. A const global needs an initializer, and nothing can change it afterwards. Assigning it, incrementing it, appending to it, deleting from it, freeing it, or calling a pointer-receiver method on it are all compile errors. The same goes for every part it holds by value: a field of a const struct, an element of a const array, or an entry of a const map.",
+        "code": "package main;\n\nimport \"io\";\n\nMaxUsers: const int = 100;\nNames: const []string = {\"ada\", \"lin\"};\nCapacity: const int = MaxUsers * 2;\n\nfunc main() {\n    count := MaxUsers;        // a copy, and an ordinary mutable int\n    count++;\n    io.Println(count, \" \", Names[1], \" \", Capacity);\n}",
+        "note": "",
+        "after": "Reading a const global gives an ordinary value, so `count` above is a mutable `int`. Taking a const global's address gives a read-only pointer (`*const int`), which the memory page describes. Const is shallow: if a const struct holds a pointer, what the pointer points at can still be changed.\n\n`const` is only allowed on globals and `extern` variables. Locals and parameters are copies, so const would protect nothing the caller can see. The standard library declares its fixed values this way, such as `math.Pi`, `time.Second`, and `os.ModeDir`, so assigning to one is a compile error."
       },
       {
         "id": "sizeof",
         "title": "sizeof",
-        "text": "`sizeof(Type)` gives the number of bytes a type occupies, including any padding. `sizeof(value)` works out the size from the expression's type without evaluating the expression, so `sizeof(next())` never calls `next`. For example, `sizeof(int)` is `8` and `sizeof(bool)` is `1`.",
+        "text": "`sizeof(Type)` gives the number of bytes a type occupies, including any padding. `sizeof(value)` works out the size from the expression's type without evaluating the expression, so `sizeof(next())` never calls `next`. For example, `sizeof(int)` is `8` and `sizeof(bool)` is `1`.\n\n`sizeof` of a type with a fixed layout is a constant, so it can size an array or buffer anywhere a constant length is needed, as in `raw: buffer<u8, sizeof(Header)>;`. The collections page lists the other constant lengths.",
         "code": "",
         "note": ""
       }
@@ -710,6 +754,14 @@ export const docs: Doc[] = [
         "text": "Imported packages are initialized before the packages that import them. Inside a package, global variables are initialized file by file in filename order, and in declaration order within each file. Import cycles, two files disagreeing about the package name, conflicting declarations, and use of another package's private names are all compile-time errors.",
         "code": "",
         "note": ""
+      },
+      {
+        "id": "target-blocks",
+        "title": "Target blocks",
+        "text": "Some code only makes sense on certain platforms: a C function that exists only on Linux, a path separator, a page size. A target block, `target selectors { … }`, holds code that is compiled only for the targets it selects. At file scope it holds declarations and imports; inside a function, statements.",
+        "code": "package main;\n\nimport \"io\";\n\ntarget linux, macos { kind := \"unix-like\"; }\ntarget windows { kind := \"windows\"; }\ntarget wasm { kind := \"webassembly\"; }\n\nfunc main() {\n    io.Println(kind);\n    target !windows {\n        // statements for every target except Windows\n    }\n}",
+        "note": "",
+        "after": "A selector is an architecture (`x86_64`, `aarch64`, `riscv64`, or `wasm`), an operating system (`linux`, `macos`, `windows`, or `js`), an exact pair such as `aarch64/linux`, or `native` for every target except WebAssembly. A block applies when any of its positive selectors matches the target and none of its `!` selectors does, so `target linux, macos, !aarch64` means Linux or macOS, but not on AArch64.\n\nTarget blocks open no scope: the contents of a block that applies belong to the surrounding file or function, as if written there. That is why `kind` above is visible in `main`, and why two blocks that never apply together can declare the same name. A block that doesn't apply must still parse, but is dropped before names are resolved, so it can use functions and types that only exist on its targets. Blocks can be nested.\n\nSince most builds only check the blocks for one target, run `ocean check --all-targets` to check a package once for every supported target, without needing their toolchains."
       }
     ]
   },
@@ -820,6 +872,14 @@ export const docs: Doc[] = [
         "note": ""
       },
       {
+        "id": "constant-lengths",
+        "title": "Constant lengths",
+        "text": "The length of a fixed array in a global, a struct field, or a type declaration must be known when the program is compiled. Besides a number, a constant length can be a `const` integer global whose initializer is itself constant (`N`, or `pkg.N` from another package), `sizeof` of a type with a fixed layout, a cast of a constant length to an integer type, or arithmetic and bitwise operators combining them. A local variable's length can be any integer expression, evaluated once at its declaration.",
+        "code": "package main;\n\nimport \"io\";\n\nRows: const int = 3;\n\nstruct Header { tag u8; length u32; }\n\ngrid: [Rows * 2]int;                 // const global arithmetic\nraw: buffer<u8, sizeof(Header)>;     // sizeof\nsmall: [300 -> u8]int;               // a cast wraps: 300 as a u8 is 44\n\nfunc main() {\n    io.Println(len(grid), \" \", len(raw), \" \", len(small));\n}",
+        "note": "",
+        "after": "A type cannot contain its own size, so `struct S { b buffer<u8, sizeof(S)>; }` is an error, and `sizeof` of a type parameter is not constant. A negative length is a compile-time error for a constant and a runtime error otherwise."
+      },
+      {
         "id": "array-param",
         "title": "Accepting arrays of any length",
         "text": "To write a function that accepts a fixed array of any length, use the parameter type `array<T>`. A `[n]T` of any length can be passed to it. `array<T>` describes arrays but cannot create one: construct a `[n]T` and pass it.",
@@ -904,10 +964,11 @@ export const docs: Doc[] = [
       },
       {
         "id": "literals",
-        "title": "Array literals need a type outside assignments",
-        "text": "A brace list on the right of an assignment or declaration takes its type from the variable: `values: []int = {1, 2};`. Everywhere else, such as in a function argument or a `return`, the literal needs its type written in front: `sum([]int{1, 2})`, `return []string{\"a\"};`.",
-        "code": "",
-        "note": "For historical reasons, `[5]int` used as an expression on its own (without braces) creates a dynamic array of five zeros. Use `values: [5]int;` or `[5]int{}` when you want a fixed-size array."
+        "title": "Brace lists without a type",
+        "text": "A brace list with no type in front, `{…}`, takes its type from wherever it is going: the declared type of a variable, the parameter of a function or method it is passed to, the result type of a `return`, a field or element of another literal, a map key, or the other operand of a comparison. The destination can be a struct, union, fixed array, sized buffer, dynamic array, or map.",
+        "code": "package main;\n\nimport \"io\";\n\nstruct Point { x int; y int; }\n\nfunc origin() Point { return {0, 0}; }\nfunc total(p Point) int { return p.x + p.y; }\n\nfunc main() {\n    points: []Point;\n    points.append({x: 1});\n    io.Println(total({3, 4}), \" \", origin(), \" \", points);\n}",
+        "note": "For historical reasons, `[5]int` used as an expression on its own (without braces) creates a dynamic array of five zeros. Use `values: [5]int;` or `[5]int{}` when you want a fixed-size array.",
+        "after": "Where there is no such destination, as in `values := {1, 2, 3};`, or when the destination is an interface or a generic type parameter, the list becomes a fixed array whose length is its entry count and whose element type is the type of the first entry. `{}` on its own cannot be typed that way. You can always write the type in front, as in `[]int{1, 2}`."
       },
       {
         "id": "data",
@@ -1019,6 +1080,38 @@ export const docs: Doc[] = [
         "code": "package main;\n\nimport \"io\";\n\nstruct Pixel {\n    red, green, blue u8 : 5;\n    visible bool : 1;\n    alpha int : 4;\n}\n\nfunc main() {\n    p: Pixel;\n    p.red = 31;\n    p.green = 40;               // keeps only the low 5 bits: 8\n    p.visible = true;\n    p.alpha = 9;                // a signed 4-bit field holds -8 to 7: reads back -7\n    io.Println(p.red, \" \", p.green, \" \", p.visible, \" \", p.alpha, \" \", sizeof(Pixel));\n}",
         "note": "",
         "after": "Adjacent bitfields share storage. They fill it in order, starting from the lowest bits, until the next one would take the group past 64 bits. An ordinary field between bitfields starts a new group. Here all five fields fit in 20 bits, so the whole struct takes 4 bytes. Writing a value that doesn't fit keeps its low bits and leaves the neighboring fields alone. Reading a signed field sign-extends it. An assignment or a prefix `++`/`--` used as a value gives back what was actually stored, so `++p.alpha` on a field holding 7 is -8. Postfix `p.alpha++` gives back the old value, 7, and still stores -8. Enum variant payloads can't contain bitfields.\n\nA bitfield has no address of its own, so `&p.red` is an error, and so is calling a method with a pointer receiver on one. If you write the type as `varint(n)` and then give the field fewer than `n` bits, as in `num varint(6) : 5;`, the compiler warns that the two sizes disagree. Defined types are exempt from the warning, so `type Nibble varint(4);` followed by `low Nibble : 3;` compiles quietly."
+      },
+      {
+        "id": "unions",
+        "title": "Unions",
+        "text": "A `union` is declared like a struct, but all of its fields share the same bytes, starting at offset 0. It is as large as its largest field. Writing one field changes what every other field reads, and reading a field reinterprets whatever bytes are there. Ocean does not record which field was written last; when you need to know, keep a separate tag, or use an enum instead.",
+        "code": "package main;\n\nimport \"io\";\n\nunion Value {\n    integer int;\n    floating float;\n}\n\nfunc main() {\n    v := Value{floating: 1.0};\n    io.Println(v.integer);      // the same 8 bytes, read as an int\n}",
+        "note": "",
+        "after": "A union literal initializes at most one field, by name or positionally the first, and the rest of the bytes are zero. Equality and hashing compare a union's raw bytes. Otherwise unions behave like structs: they can have methods, be fields and elements, be boxed in `any`, and be passed to C.\n\nA union cannot copy or release data it doesn't know is there, so its fields must be plain data: booleans, numbers, pointers, buffers, and structs or unions made only of those. Strings, arrays, dynamic arrays, maps, interfaces, function values, and enums are rejected. Use `buffer<T, N>` instead of a fixed array. Unions cannot have type parameters, value parameters, or bitfields."
+      },
+      {
+        "id": "anonymous",
+        "title": "Anonymous structs and unions",
+        "text": "`struct { … }` and `union { … }` can be written directly as a type, without declaring a name: for a variable, a parameter, a result, an element, or a field. As a field type they give a nested member, as in C.",
+        "code": "package main;\n\nimport \"io\";\n\nstruct Shape {\n    kind int;\n    size union { radius float; sides struct { w float; h float; }; };\n}\n\nfunc pair<T>(a, b T) struct { first T; second T; } {\n    return {a, b};\n}\n\nfunc main() {\n    p := pair<int>(1, 2);\n    v := struct { a int; b string; }{a: 1, b: \"x\"};\n    s := Shape{kind: 1};\n    s.size.sides.w = 2.0;\n    io.Println(p.first + p.second, \" \", v.b);\n}",
+        "note": "",
+        "after": "Two anonymous types are the same type when they have the same kind, field names, field types, and modifiers, wherever they are written, even in different packages. They are never the same as a named struct. Their fields follow the rules of named structs and unions, except that array lengths in them must be number literals. They can use the type parameters of an enclosing generic declaration, as `pair` does above: `pair<int>` returns exactly `struct { first int; second int; }`. Anonymous types have no methods.\n\n`type Name struct { … }` (or `union`) is another way to declare a named struct, the same as `struct Name { … }`, and `type Name = struct { … };` gives an anonymous type a shorter name."
+      },
+      {
+        "id": "blank-fields",
+        "title": "Blank fields",
+        "text": "A field named `_` is padding: it takes up space and alignment like any field, but has no name, so nothing can read or write it. Blank fields are zeroed, copied along with their struct, and ignored by equality, hashing, printing, and reflection. A positional literal skips them, so `Reserved{1, 64}` below sets `version` and `size`.",
+        "code": "package main;\n\nimport \"io\";\n\nstruct Reserved {\n    version u16;\n    _ buffer<u8, 6>;\n    size int;\n}\n\nfunc main() {\n    r := Reserved{1, 64};\n    io.Println(r, \" \", sizeof(Reserved));\n}",
+        "note": "",
+        "after": "Blank fields are mostly used to reproduce a C struct's layout exactly, including bytes C reserves for later use. They must be plain data, as union fields must. A blank bitfield, such as `_ u8 : 2;`, is that many padding bits between bitfields."
+      },
+      {
+        "id": "pack-align",
+        "title": "Packed and aligned fields",
+        "text": "Normally each field starts at the next offset that is a multiple of its alignment, and the struct's size is rounded up to its largest alignment, as in C. Two field modifiers change this. `pack` gives a field alignment 1, so it starts right after the previous field, with no padding. `align(n)` raises a field's alignment to at least `n`, a power of two from 1 to 4096, and `pack align(n)` sets it to exactly `n`. Writing `pack struct` (or `pack union`) packs every field.",
+        "code": "package main;\n\nimport \"io\";\n\nstruct Header { tag u8; pack length u32; align(16) body buffer<u8, 16>; }\npack struct Wire { kind u8; id u64; }\nstruct Line { align(64) counter int; }\n\nfunc main() {\n    h: Header;\n    h.length = 7;\n    h.length += 1;\n    io.Println(sizeof(Header), \" \", sizeof(Wire), \" \", sizeof(Line), \" \", h.length);\n}",
+        "note": "",
+        "after": "In `Header`, `length` sits at offset 1 instead of 4, and `body` starts at 16. `Wire` has no padding at all. These match GCC and Clang's `packed` and `aligned(n)` attributes, which is what they are mainly for: matching the layout of C structs, file formats, and network packets. A struct's alignment is its largest field alignment, so `align(n)` also aligns every variable, element, and allocation of the struct. Heap allocations are aligned to 16 bytes, or to the allocated type's alignment when that is larger, so only values of over-aligned types pay for the extra space.\n\nA packed field may have any type. A field placed below its natural alignment can be read, written, and updated with `+=` or `++` directly, but it has no usable address: `&h.length`, calling a pointer-receiver method on it, and converting a sized buffer stored in it to a pointer, or passing it to a sized-buffer parameter, are compile errors. A pointer to the whole struct is fine. Deferring `append`, `delete`, or `free` on a packed field is also an error; copy it to a local first.\n\n`pack` and `align(n)` on a bitfield apply to the storage unit it shares with its neighbors: `struct { c u8; pack a i32 : 20; }` stores `a` in the 3 bytes after `c`. `pack` and `align` are only modifiers in this position, so fields can still be named `pack` or `align`."
       },
       {
         "id": "defined-types",
@@ -1321,6 +1414,14 @@ export const docs: Doc[] = [
         "after": "A pointer to a local variable is valid only while that variable exists. Don't return the address of a local, and don't keep one after its block has ended. When data must outlive the function that creates it, allocate it with `new`.\n\nRead pointer and array types from left to right. `*[]int` is a pointer to a dynamic array of integers, while `[]*int` is a dynamic array of pointers.\n\nUse `p + n`, `n + p`, or `p - n` to move a pointer by `n` elements of its pointee type. For example, if `p := &items[0]`, then `*(p + 1)` accesses the second item. The operators `+=`, `-=`, `++`, and `--` update the pointer. Subtracting two pointers of the same type into one array gives the signed element distance. Pointer arithmetic performs no bounds checks.\n\n`ip: *int = 5;` and `ip := 5->(*int);` both initialize a pointer to address `0x5`. Use an explicit cast for integer addresses in reassignments and function arguments, as in `ip = 5->(*int)` or `f(5->(*int))`. Only dereference an address when it points to a live value of the right type."
       },
       {
+        "id": "read-only",
+        "title": "Read-only pointers",
+        "text": "`*const T` is a pointer through which the value can be read but not changed. Assigning through it, incrementing through it, calling a pointer-receiver method, or freeing it are compile errors, while reading, copying the value out, calling value-receiver methods, and pointer arithmetic all work. A `*T` converts to `*const T` automatically, so a function that takes `*const T` accepts any pointer and promises not to change what it points at.",
+        "code": "package main;\n\nimport \"io\";\n\nstruct Account { balance int; }\n\nfunc (a Account) report() int { return a.balance; }\n\nfunc show(account *const Account) {\n    io.Println(account.balance, \" \", account.report());\n}\n\nfunc sum(values buffer<const int>, count int) int {\n    total := 0;\n    for (i := 0; i < count; i++) total += values[i];\n    return total;\n}\n\nfunc main() {\n    savings := Account{5};\n    show(&savings);\n    items := []int{1, 2, 3};\n    io.Println(sum(items.data, len(items)));\n}",
+        "note": "",
+        "after": "`buffer<const T>` is the read-only form of an unsized buffer, and any buffer (sized or not) of `T` converts to it. Together they are C's `const T *`. Any pointer converts to `*const void`.\n\nThe value is read-only through the pointer, not immutable: other code holding a `*T` can still change it, and reads see the current value. Going from `*const T` back to `*T` takes an explicit cast, `p -> (*T)`, which deliberately drops the protection. Read-only is also shallow: if the value holds a pointer field, what that field points at can still be changed. The address of a `const` global is a `*const T`, and the `.data` of a const array or string is a `buffer<const T>`. `*const T` is a type of its own, so a boxed `*const T` asserts as `*const T`, not as `*T`."
+      },
+      {
         "id": "new-free",
         "title": "new and free",
         "text": "`new(T)` allocates a value of type `T` on the heap, sets it to `zero(T)`, and returns a `*T`. The memory stays allocated until you release it with `free(pointer)`. Ocean never frees it for you, because a pointer doesn't own its target: forgetting to call `free` leaks the memory. `free` releases the value and anything it owns, such as strings and arrays inside a struct, but it does not follow pointer fields. Calling `free(&local)` or `free(&global)` is a compile-time error. `free(p)` leaves the pointer value unchanged and invalidates all aliases to that allocation; the compiler does not track freed raw pointers, so accessing a released allocation or freeing it twice is undefined behavior.",
@@ -1358,6 +1459,10 @@ export const docs: Doc[] = [
             [
               "`buffer<T>`",
               "A non-nullable raw pointer to elements of `T`, with no length and no ownership (`zero(buffer<T>)` is `0x0`; use `Optional<buffer<T>>` if nullable)"
+            ],
+            [
+              "`buffer<const T>`",
+              "The same, but the elements cannot be changed through it"
             ]
           ]
         }
@@ -1374,144 +1479,6 @@ export const docs: Doc[] = [
             "href": "/docs/library/mem/"
           }
         ]
-      }
-    ]
-  },
-  {
-    "slug": "language/c-interop",
-    "group": "Language guide",
-    "title": "C interop",
-    "description": "Call functions from C libraries with extern declarations, export Ocean functions to C with extern func, and pass data across the boundary safely.",
-    "sections": [
-      {
-        "id": "extern",
-        "title": "Declaring C functions",
-        "text": "An `extern` declaration describes a function provided by a C library or the C runtime. It uses C's order: the result type, the name, and the parameters with their types first and optional names after. Use Ocean's type names, `void` for \"no result\", and `()` or `(void)` for no parameters. The linker resolves the function when the program is built.\n\nCall an extern function with the `extern.` prefix. Extern declarations belong to a single file: every file that calls a C function needs its own declaration, and they are never exported to other packages.",
-        "code": "package main;\n\nextern i32 puts(buffer<i8> text);\n\nfunc main() {\n    extern.puts(\"Hello from C\\0\".data);\n}",
-        "note": ""
-      },
-      {
-        "id": "types",
-        "title": "Matching C types",
-        "text": "You are responsible for matching the C function's real signature, because the compiler cannot see the C header. Ocean's `int` is 64 bits, while C's `int` is usually 32, so use `i32` for C `int`. On 64-bit platforms Ocean's `int` matches `size_t`. Pointer parameters use Ocean pointer types, and `void *` is written `*void`.",
-        "code": "",
-        "note": "",
-        "table": {
-          "headers": [
-            "C type",
-            "Ocean type"
-          ],
-          "rows": [
-            [
-              "`int`, `unsigned int`",
-              "`i32`, `u32`"
-            ],
-            [
-              "`long long`, `size_t`",
-              "`int`, `uint` (on 64-bit platforms)"
-            ],
-            [
-              "`double`, `float`",
-              "`float`, `f32`"
-            ],
-            [
-              "`char *`",
-              "`buffer<i8>`"
-            ],
-            [
-              "`void *`",
-              "`*void`"
-            ],
-            [
-              "`T *`",
-              "`*T`"
-            ]
-          ]
-        }
-      },
-      {
-        "id": "strings",
-        "title": "Passing strings and arrays",
-        "text": "Ocean strings and arrays are not C pointers: they carry a header. Pass their `.data` field, which is a raw pointer to their bytes or elements. C strings also need a terminating zero byte, which Ocean strings do not have, so add one: `\"text\\0\".data`, or `(text + \"\\0\").data` for a variable.\n\nA string's `.data` used as an argument is a temporary copy that is valid only during that call, so C code cannot modify the original string. If C needs to keep the pointer or write into the bytes, pass the `.data` of a named `[]i8` array that outlives the call.",
-        "code": "",
-        "note": ""
-      },
-      {
-        "id": "pointers",
-        "title": "Pointers and void *",
-        "text": "Any typed pointer converts automatically to `*void`. Converting back requires a cast, written with parentheses because the target type is more than one word: `raw -> (*int)`.",
-        "code": "package main;\n\nimport \"io\";\n\nextern *void malloc(int bytes);\nextern void free(*void memory);\n\nfunc main() {\n    raw := extern.malloc(sizeof(int));\n    if ((raw -> int) == 0) panic \"allocation failed\";\n    number := raw -> (*int);\n    *number = 42;\n    io.Println(*number);\n    extern.free(number);\n}",
-        "note": "",
-        "after": "Structs can be shared with C through pointers. Passing or returning a struct by value across `extern` is not supported. Ocean function values cannot be used as C callback pointers, and neither can `extern func`s: Ocean code cannot take their address."
-      },
-      {
-        "id": "variadic",
-        "title": "C variadic functions",
-        "text": "End the parameter list with `...` to declare a variadic C function such as `printf`. Extra arguments are passed with their Ocean types, except that booleans and small integers are widened to C `int` and floats are passed as `double`, following C's rules. An Ocean `...any` parameter can be forwarded straight into a C variadic call.",
-        "code": "package main;\n\nextern i32 printf(buffer<i8> format, ...);\n\nfunc main() {\n    extern.printf(\"%d %.1f %s\\n\\0\".data, 7 -> i32, 2.5, \"ok\\0\".data);\n}",
-        "note": "",
-        "after": "Variadic C calls go through libffi, which Ocean links automatically for programs that use them."
-      },
-      {
-        "id": "extern-func",
-        "title": "Exporting Ocean functions to C",
-        "text": "Ocean names its functions internally (a function `double` in a package becomes a symbol like `ocean.__pkg0_double`) and passes them a hidden first argument, so C cannot call them directly. An `extern func` is an Ocean function compiled under its exact name with the C calling convention: `extern func double(...)` produces a C symbol called `double` that any C code can declare and call.\n\nAn `extern func` uses the C calling convention, so Ocean code calls it the same way it calls C: with the `extern.` prefix, even inside its own package (where no `extern` declaration is needed). Calling it by its bare name, or using it as a function value, is an error, so every C-convention call is visible in the source.",
-        "code": "package main;\n\nimport \"io\";\n\n// The behavior lives in an ordinary Ocean function that other packages and tests can use.\nfunc Behavior(x, y i32) i32 {\n    return x + y;\n}\n\n// Thin wrappers export it to C under these exact names.\nextern func half(arg i32) float {\n    return arg->float / 2;\n}\n\nextern func double(x i32) i32 {\n    return Behavior(x, x);\n}\n\nfunc main() {\n    io.Println(extern.half(5), extern.double(21), extern.double(extern.double(21)));\n}",
-        "note": "",
-        "after": "The idiomatic style is the one above: keep the behavior in a normal Ocean function and make the `extern func` a thin layer that adapts it to C. `extern func`s are never visible to other packages, even when capitalized; another package can only reach one through its C symbol, with a matching `extern` declaration such as `extern i32 double(i32 x);`."
-      },
-      {
-        "id": "extern-func-rules",
-        "title": "What can cross the boundary",
-        "text": "Only values C understands can cross the boundary. An `extern func` takes and returns C scalars, has at most one result, and cannot be a method, generic, or variadic. Booleans and integers narrower than 32 bits are extended the way C expects.",
-        "code": "",
-        "note": "",
-        "table": {
-          "headers": [
-            "Allowed",
-            "Not allowed"
-          ],
-          "rows": [
-            [
-              "`bool`, `float`, `f32`",
-              "`string` (pass a `buffer<i8>` instead)"
-            ],
-            [
-              "`i8` … `int`, `u8` … `uint` (8, 16, 32, or 64 bits)",
-              "arrays, maps, structs, enums"
-            ],
-            [
-              "pointers, including `*void`",
-              "interfaces and function values"
-            ],
-            [
-              "unsized `buffer<T>` (received as a C pointer)",
-              "more than one result"
-            ]
-          ]
-        }
-      },
-      {
-        "id": "extern-func-names",
-        "title": "Naming extern funcs",
-        "text": "The name of an `extern func` is a global C symbol, so the compiler rejects names that would clash. Those are another `extern func` with the same name, `main` and `init`, names starting with `oc_` or `ocean_` (the Ocean runtime's), names C reserves (starting with `__`, or with `_` and a capital letter), and C functions that the compiler, the runtime, or a standard package you use relies on, such as `exit`, `memcpy`, `malloc`, `free`, `getenv`, and `write`.",
-        "code": "",
-        "note": "The compiler cannot see other C code linked into your program. If another object file defines the same symbol, linking fails, but a function of the same name in a shared library (including the C library) is silently replaced for the whole program. Choose distinctive names, for example with a library prefix."
-      },
-      {
-        "id": "ocean-library",
-        "title": "Calling an Ocean library from C",
-        "text": "Any package that is not `main` builds into a library object with `ocean build -o mathlib.a`. Its `extern func`s are the library's C entry points, and the library initializes its global variables automatically when it is loaded, before the C program's `main` starts. Link the object into a C program like any other.",
-        "code": "package mathlib;\n\noffset := 100;\n\nfunc Behavior(x, y i32) i32 {\n    return x + y + offset->i32;\n}\n\nextern func mathlib_add(x, y i32) i32 {\n    return Behavior(x, y);\n}",
-        "note": "Only one Ocean library can currently be linked into a C program: each library contains its own copy of the Ocean runtime, and the copies' symbols clash at link time.",
-        "after": "From C, declare the function and link the object: `int mathlib_add(int, int);` followed by `clang main.c mathlib.a -o app`. Calling `mathlib_add(1, 2)` returns `103`, showing that the global was initialized. On WebAssembly, each `extern func` is also exported from the module under its name.\n\nA library called from C has no Ocean `main`, and this has some consequences. Initialization runs from a load-time constructor and `extern func`s don't check it, so a C constructor that calls into the library can run first and see globals that still hold their zero values: call into Ocean from `main` or later. `os.Args()` is empty. Calling `threads.Return()` from an `extern func` running on the C program's main thread ends the whole process. The thread that loads the library is the one the threads runtime treats as the main thread. On ELF platforms (such as Linux), an `extern func` in an executable is only visible to shared objects loaded at run time (for example through `dlsym`) if the executable is linked with `-rdynamic`."
-      },
-      {
-        "id": "linking",
-        "title": "Linking libraries",
-        "text": "Functions from the C standard library are available automatically. For other libraries, the compiler links what the standard library needs (for example libcurl for `net/http`), but does not yet accept extra linker flags on the command line. If you emit LLVM IR with `--emit-llvm` and link it yourself with Clang, add the libraries your program uses, such as `-lffi`.",
-        "code": "",
-        "note": ""
       }
     ]
   },
@@ -1541,6 +1508,888 @@ export const docs: Doc[] = [
         "id": "rules",
         "title": "Rules for safe blocks",
         "text": "The compiler assumes a block may change any ordinary register and memory, so you don't need to save general-purpose registers. You must, however, leave certain registers alone: `rbp` on x86-64, `x18` and `x29` on AArch64, and `gp`, `tp`, and `s0` on RISC-V. When a block uses operands, the compiler uses AArch64 `x9`–`x15` and RISC-V `t3`–`t6` to address them, so preserve those too.\n\nEach block starts with an aligned stack. Restore the stack pointer exactly before the block ends, follow the platform calling convention if you call native functions, and never return, jump out of the block, or unwind through it. Use numeric local labels, because a block may be duplicated.\n\nOnly instructions the target supports are accepted; there is no CPU-feature selection. Assembly errors are reported by Clang during `ocean check` or `ocean build`.",
+        "code": "",
+        "note": ""
+      }
+    ]
+  },
+  {
+    "slug": "c-interop/calling-c",
+    "group": "C interop",
+    "title": "Calling C functions",
+    "description": "Declare C functions with extern, call them with extern.name, pass strings, pointers, and variadic arguments, and share declarations between packages.",
+    "sections": [
+      {
+        "id": "overview",
+        "title": "How Ocean talks to C",
+        "text": "Ocean compiles to native code with the C calling convention available on every target, so it can call C libraries directly, with no wrapper code. You describe each C function with an `extern` declaration, and the linker finds it when the program is built. The pages in this section cover the whole boundary:",
+        "code": "",
+        "note": "",
+        "after": "For a large C library you rarely write the declarations yourself: `ocean cgen` reads the C headers and writes an Ocean package that declares everything for you.",
+        "links": [
+          {
+            "label": "Calling C functions (this page)",
+            "href": "/docs/c-interop/calling-c/"
+          },
+          {
+            "label": "C types in Ocean",
+            "href": "/docs/c-interop/types/"
+          },
+          {
+            "label": "Structs and unions",
+            "href": "/docs/c-interop/structs/"
+          },
+          {
+            "label": "Function pointers and C variables",
+            "href": "/docs/c-interop/callbacks-and-variables/"
+          },
+          {
+            "label": "Calling Ocean from C",
+            "href": "/docs/c-interop/calling-ocean/"
+          },
+          {
+            "label": "Linking C libraries",
+            "href": "/docs/c-interop/linking/"
+          },
+          {
+            "label": "Generating bindings with ocean cgen",
+            "href": "/docs/c-interop/cgen/"
+          }
+        ]
+      },
+      {
+        "id": "extern",
+        "title": "Declaring C functions",
+        "text": "An `extern` declaration describes a function provided by a C library or the C runtime. It uses C's order: the result type, the name, and the parameters with their types first and optional names after. Use Ocean's type names, `void` for \"no result\", and `()` or `(void)` for no parameters. Declarations go at file scope.\n\nCall an extern function with the `extern.` prefix. Calling it by its bare name is an error, so every call that crosses into C is visible in the source.",
+        "code": "package main;\n\nextern i32 puts(buffer<const i8> text);\n\nfunc main() {\n    extern.puts(\"Hello from C\\0\".data);\n}",
+        "note": "",
+        "after": "Extern declarations are package-wide: a declaration in any file of a package is visible as `extern.name` in all of its files. You may declare the same function again in another file, but only with the same types. Declarations of one C function in different packages must agree too, since they all bind the same C symbol."
+      },
+      {
+        "id": "types",
+        "title": "Matching the C signature",
+        "text": "You are responsible for matching the C function's real signature: the compiler checks your calls against your declaration, not against the C header. The most common mistake is `int`: Ocean's `int` is 64 bits, while C's `int` is 32 bits, so declare C `int` as `i32`. The next page lists every C type and its Ocean equivalent.",
+        "code": "",
+        "note": "",
+        "table": {
+          "headers": [
+            "C type",
+            "Ocean type"
+          ],
+          "rows": [
+            [
+              "`int`, `unsigned int`",
+              "`i32`, `u32`"
+            ],
+            [
+              "`long long`, `size_t`",
+              "`int`, `uint` (on 64-bit platforms)"
+            ],
+            [
+              "`double`, `float`",
+              "`float`, `f32`"
+            ],
+            [
+              "`char *`",
+              "`buffer<i8>`"
+            ],
+            [
+              "`const char *`",
+              "`buffer<const i8>`"
+            ],
+            [
+              "`void *`, `const void *`",
+              "`*void`, `*const void`"
+            ],
+            [
+              "`T *`, `const T *`",
+              "`*T`, `*const T`"
+            ]
+          ]
+        },
+        "links": [
+          {
+            "label": "C types in Ocean",
+            "href": "/docs/c-interop/types/"
+          }
+        ]
+      },
+      {
+        "id": "strings",
+        "title": "Passing strings and arrays",
+        "text": "Ocean strings and arrays are not C pointers: they carry a header. Pass their `.data` field, which is a raw pointer to their bytes or elements. C strings also need a terminating zero byte, which Ocean strings do not have, so add one: `\"text\\0\".data`, or `(text + \"\\0\").data` for a variable.\n\nA string's `.data` used as an argument is a temporary copy that is valid only during that call, so C code cannot modify the original string. This also means the `.data` of a `const` string can be passed. If C needs to keep the pointer or write into the bytes, pass the `.data` of a named `[]i8` array that outlives the call.",
+        "code": "",
+        "note": ""
+      },
+      {
+        "id": "pointers",
+        "title": "Pointers, void *, and NULL",
+        "text": "Any typed pointer converts automatically to `*void`, and any pointer converts to `*const void`. Converting back requires a cast, written with parentheses because the target type is more than one word: `raw -> (*int)`.",
+        "code": "package main;\n\nimport \"io\";\n\nextern *void malloc(uint bytes);\nextern void free(*void memory);\n\nfunc main() {\n    raw := extern.malloc(sizeof(int) -> uint);\n    if ((raw -> int) == 0) panic \"allocation failed\";\n    number := raw -> (*int);\n    *number = 42;\n    io.Println(*number);\n    extern.free(number);\n}",
+        "note": "",
+        "after": "Ocean pointers are non-nullable, but their default value is address zero, which is C's `NULL`. Pass `zero(*void)` (or `zero(*T)`, `zero(buffer<T>)`) where C expects `NULL`, and test a returned pointer with `(raw -> int) == 0`.\n\nDeclaring a parameter `*const T` or `buffer<const T>` (C's `const T *`) promises that the C function only reads through it. An Ocean `*T` or `buffer<T>` converts to it automatically. A pointer C returns as `const T *` comes back read-only, so Ocean code cannot write through it without an explicit cast. The memory page describes read-only pointers."
+      },
+      {
+        "id": "variadic",
+        "title": "C variadic functions",
+        "text": "End the parameter list with `...` to declare a variadic C function such as `printf`. Extra arguments are passed with their Ocean types, except that C's default promotions apply: booleans and integers narrower than 32 bits are widened to C `int`, and `f32` is passed as `double`. A `varint(n)` or `varuint(n)` is widened to 32 or 64 bits. Strings, pointers, buffers, and C-compatible structs may be passed too, and an Ocean `...any` parameter can be forwarded straight into a C variadic call.",
+        "code": "package main;\n\nextern i32 printf(buffer<const i8> format, ...);\n\nfunc main() {\n    extern.printf(\"%d %.1f %s\\n\\0\".data, 7 -> i32, 2.5, \"ok\\0\".data);\n}",
+        "note": "C's `stdio` keeps its own output buffer, separate from Ocean's `io` package. When a program prints with both `printf` and `io.Println`, the lines can appear out of order. Call `fflush(stdout)` from C, or print through one of them only.",
+        "after": "A variadic declaration needs at least one fixed parameter. Calls whose argument list is only known at run time (forwarding `...any`) go through libffi, which Ocean links automatically for programs that use them."
+      },
+      {
+        "id": "asm-labels",
+        "title": "Binding a different C symbol",
+        "text": "Some C functions are not linked under the name the header uses. glibc's `scanf`, for example, is really the symbol `__isoc99_scanf`, because the header redirects it with an asm label. Ocean declarations can do the same: add `asm(\"symbol\")` after the parameter list, and the declaration is called by its Ocean name but links to that symbol.",
+        "code": "package main;\n\nextern i32 print_line(buffer<const i8> text) asm(\"puts\");\n\nfunc main() {\n    extern.print_line(\"hello\\0\".data);\n}",
+        "note": "",
+        "after": "The label is used exactly as written. The target's C symbol prefix is not added, so on macOS, where C symbols start with an underscore, you write `asm(\"_puts\")`. Labels also let you call a C function whose name is an Ocean keyword or type name, such as `match` or `string`: declare it as `match_` with `asm(\"match\")`. Two declarations that bind the same symbol must agree, however they are named."
+      },
+      {
+        "id": "export-extern",
+        "title": "Sharing declarations between packages",
+        "text": "Without anything extra, externs are private to their package. Put `export` before `extern` to make the declaration a member of its package under its C name, whatever its capitalization. Other packages then call it as `pkg.name(...)`, with the C calling convention, exactly as the declaring package uses `extern.name(...)`.",
+        "code": "// file: ocean.mod\nmodule example.com/app\n\nocean 0.1\n// file: clib/clib.oc\npackage clib;\n\nexport extern i32 abs(i32 value);\n// file: main.oc\npackage main;\n\nimport \"io\";\nimport \"example.com/app/clib\";\n\nfunc main() {\n    io.Println(clib.abs(-3));\n}",
+        "note": "",
+        "after": "This is how binding packages work: one package declares a C library's interface with `export extern`, and the rest of the program imports it. `ocean cgen` generates such packages. Inside its own package an exported extern is still only `extern.name`, so `export extern void free(*void p);` does not hide the built-in `free` there. An exported extern is not reachable through a dot import."
+      }
+    ]
+  },
+  {
+    "slug": "c-interop/types",
+    "group": "C interop",
+    "title": "C types in Ocean",
+    "description": "The Ocean type for every C type: integers, floats, long double, _Float16, __int128, complex numbers, pointers, arrays, and enums.",
+    "sections": [
+      {
+        "id": "integers",
+        "title": "Integers and booleans",
+        "text": "C's integer types have different sizes on different platforms, while Ocean's have the same size everywhere. Choose the Ocean type with the C type's size on your target. `long` is the usual trap: it is 64 bits on Linux and macOS but 32 bits on Windows and WebAssembly.",
+        "code": "",
+        "note": "",
+        "after": "Booleans and integers narrower than 32 bits are extended to 32 bits the way C requires when they are passed. `varint(n)` and `varuint(n)` can cross the boundary only with a width C has (8, 16, 32, 64, or 128 bits); any other width is an error in the declaration. Passing an integer wider than 64 bits anywhere other than a 128-bit parameter is an error, so narrow it with `->` first.",
+        "table": {
+          "headers": [
+            "C type",
+            "Ocean type"
+          ],
+          "rows": [
+            [
+              "`bool`, `_Bool`",
+              "`bool`"
+            ],
+            [
+              "`char`, `signed char`, `unsigned char`",
+              "`i8`, `i8`, `u8`"
+            ],
+            [
+              "`short`, `unsigned short`",
+              "`i16`, `u16`"
+            ],
+            [
+              "`int`, `unsigned int`",
+              "`i32`, `u32`"
+            ],
+            [
+              "`long`, `unsigned long`",
+              "`int`, `uint` (`i32`, `u32` on Windows and WebAssembly)"
+            ],
+            [
+              "`long long`, `unsigned long long`",
+              "`int`, `uint`"
+            ],
+            [
+              "`size_t`, `ptrdiff_t`, `intptr_t`",
+              "`uint`, `int`, `int` (32-bit on WebAssembly)"
+            ],
+            [
+              "`__int128`, `unsigned __int128`",
+              "`varint(128)`, `varuint(128)`"
+            ],
+            [
+              "`int8_t` … `uint64_t`",
+              "`i8` … `u64`"
+            ]
+          ]
+        }
+      },
+      {
+        "id": "floats",
+        "title": "Floating point",
+        "text": "",
+        "code": "",
+        "note": "",
+        "after": "`f16` and `bf16` are passed exactly like C's `_Float16` and `__bf16`, including as variadic arguments, where C does not promote them.\n\n`f80` (the x87 80-bit format, available only on x86 targets) and `f128` (IEEE binary128, on every target) are passed like C's `long double` and `__float128`: directly on Linux, macOS, and WebAssembly, and through a pointer to a copy on Windows x86-64, as MinGW passes them. As variadic arguments they are not promoted, so `printf(\"%Lf\", x)` takes an `f80` on x86-64. Structs, unions, and complex numbers that hold them pass by value as Clang passes the same C aggregate of `long double` or `__float128`.\n\nA float type can only appear in a C declaration on targets where C has it. C has no 16-bit floats on WebAssembly, and no binary128 type on macOS or on Windows on ARM, so an `extern` declaration, `extern func`, or extern variable that uses one there is a compile error. Keep such declarations in a target block for the targets that have the type. 16-bit floats, `f80`, and `f128` also cannot be passed in calls whose arguments are only known at run time, because libffi has no such types.",
+        "table": {
+          "headers": [
+            "C type",
+            "Ocean type"
+          ],
+          "rows": [
+            [
+              "`float`, `double`",
+              "`f32`, `float` (also written `f64`)"
+            ],
+            [
+              "`_Float16`, `__fp16`",
+              "`f16`"
+            ],
+            [
+              "`__bf16`",
+              "`bf16`"
+            ],
+            [
+              "`long double`",
+              "`f80` on x86-64, `f128` on AArch64 Linux, RISC-V, and WebAssembly, `float` on Windows on ARM and Apple silicon"
+            ],
+            [
+              "`_Float128`, `__float128`",
+              "`f128`"
+            ]
+          ]
+        }
+      },
+      {
+        "id": "complex",
+        "title": "Complex numbers",
+        "text": "`complex<T>` is C's `T _Complex`. `complex64` is `float _Complex`, `complex128` is `double _Complex`, and `long double _Complex` is `complex<f80>` or `complex<f128>`, following `long double`. They are passed and returned as Clang passes them on every target.",
+        "code": "// file: ocean.mod\nmodule example.com/app\n\nocean 0.1\n\nlink m\n// file: main.oc\npackage main;\n\nimport \"io\";\n\nextern complex128 cpow(complex128 base, complex128 exponent);\n\nfunc main() {\n    z := extern.cpow(complex(1.0, 2.0), 2.0);\n    io.Println(real(z) -> int, imag(z) -> int);\n}",
+        "note": "",
+        "after": "`cpow` lives in the C math library, so the module's `ocean.mod` links it with `link m`. Complex arithmetic itself is part of the language, described on the variables page.",
+        "links": [
+          {
+            "label": "Complex numbers",
+            "href": "/docs/language/variables/#section-complex"
+          }
+        ]
+      },
+      {
+        "id": "pointers",
+        "title": "Pointers, strings, and arrays",
+        "text": "",
+        "code": "",
+        "note": "",
+        "after": "Every pointer-like type (`*T`, `*void`, unsized buffers, and `extern func` types) is one C pointer at the boundary, so you can choose whichever is most convenient. A buffer is indexable, which suits arrays and strings, while `*T` suits a single value.\n\nOcean's fixed arrays `[N]T` carry a length header and are not laid out like C arrays. Use `buffer<T, N>` for a C array inside a struct or global.\n\nA `va_list` (for functions such as `vprintf`) has a different shape on each target: `buffer<u64, 3>` on x86-64 (except Windows, where a `va_list` parameter is a `*void`), a 32-byte struct on AArch64 Linux, and `*void` elsewhere. Ocean code can receive one from C and pass it on, but cannot create one.",
+        "table": {
+          "headers": [
+            "C type",
+            "Ocean type"
+          ],
+          "rows": [
+            [
+              "`T *`",
+              "`*T`"
+            ],
+            [
+              "`const T *`",
+              "`*const T`"
+            ],
+            [
+              "`void *`, `const void *`",
+              "`*void`, `*const void`"
+            ],
+            [
+              "`char *`, `const char *`",
+              "`buffer<i8>`, `buffer<const i8>`"
+            ],
+            [
+              "`T *` used as an array",
+              "`buffer<T>` (or `buffer<const T>`)"
+            ],
+            [
+              "`T name[N]` in a struct or global",
+              "`buffer<T, N>`"
+            ],
+            [
+              "`T name[]` (unknown size)",
+              "`buffer<T, 1>`, indexed past 0"
+            ],
+            [
+              "function pointer",
+              "`extern func(P...) R`"
+            ],
+            [
+              "`va_list`",
+              "received from C and passed on; see below"
+            ]
+          ]
+        }
+      },
+      {
+        "id": "records",
+        "title": "Structs, unions, and enums",
+        "text": "",
+        "code": "",
+        "note": "",
+        "after": "Ocean `enum`s are tagged unions and cannot cross the boundary by value. Declare C enums as their integer type and the enumerators as `const` globals: `Z_OK: const i32 = 0;`. Structs and unions are described on the next page.",
+        "table": {
+          "headers": [
+            "C type",
+            "Ocean type"
+          ],
+          "rows": [
+            [
+              "`struct S`",
+              "a struct with the same fields, or an opaque struct used only through pointers"
+            ],
+            [
+              "`union U`",
+              "an Ocean `union` with the same fields"
+            ],
+            [
+              "`enum E`",
+              "its underlying integer type (`i32`, `u32`, or the fixed type of `enum E : unsigned char`), with one constant per enumerator"
+            ],
+            [
+              "`struct` with `packed` or `aligned(n)`",
+              "a struct with `pack` and `align(n)` fields"
+            ]
+          ]
+        },
+        "links": [
+          {
+            "label": "Structs and unions",
+            "href": "/docs/c-interop/structs/"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "c-interop/structs",
+    "group": "C interop",
+    "title": "Structs and unions",
+    "description": "Pass structs and unions by value, match C's packed and aligned layouts, and share struct definitions with C.",
+    "sections": [
+      {
+        "id": "by-value",
+        "title": "Passing structs by value",
+        "text": "A struct whose fields all have C equivalents is C-compatible, and can be passed to and returned from extern functions by value. Ocean lays it out exactly as C lays out a struct with the same fields in the same order, and passes it in registers, on the stack, or through a hidden pointer, exactly as the target's C ABI requires.",
+        "code": "package main;\n\nimport \"io\";\n\nstruct Div { quot i32; rem i32; }\n\nextern Div div(i32 numerator, i32 denominator);\n\nfunc main() {\n    result := extern.div(17, 5);\n    io.Println(result.quot, result.rem);\n}",
+        "note": "",
+        "after": "C's `div` returns a `div_t`, which is `struct { int quot; int rem; }`. The Ocean struct needs the same field types in the same order; field names don't matter to C."
+      },
+      {
+        "id": "compatible",
+        "title": "What makes a struct C-compatible",
+        "text": "A struct is C-compatible when it has at least one field and every field is one of these:",
+        "code": "",
+        "note": "On AArch64 Linux, a struct of at most 16 bytes that `align(n)` on its fields makes 16-byte aligned cannot be passed by value as a parameter or variadic argument. C passes such a struct differently depending on whether the `aligned` attribute is on a field or on the whole struct, and Ocean can't tell which one the C side used. It can still be a result. Pass a pointer to it instead.",
+        "after": "Strings, fixed arrays `[N]T`, dynamic arrays, maps, interfaces, function values, enums, bitfields, empty structs, and structs with value parameters are rejected, and the error names the offending field. A struct owns nothing that C could see, so it is copied byte for byte into and out of the call. Generic struct instances qualify when their fields do.\n\nA C-compatible struct can also be a variadic argument, passed as C passes it to a variadic function. Calls whose arguments are only known at run time (forwarding `...any`) go through libffi, which only understands naturally laid-out structs: a union, or a struct with `pack`, `align(n)`, or blank fields that move a field from its natural offset, is a compile error as a fixed parameter there and a panic as a forwarded argument. Pass a pointer to such a struct instead.",
+        "table": {
+          "headers": [
+            "Allowed field",
+            "C equivalent"
+          ],
+          "rows": [
+            [
+              "`bool`, a float, an 8- to 128-bit integer",
+              "the scalar of that size"
+            ],
+            [
+              "a pointer, `*void`, an unsized `buffer<T>`, an `extern func` type",
+              "a pointer"
+            ],
+            [
+              "`buffer<T, N>` of allowed elements",
+              "an array `T[N]`"
+            ],
+            [
+              "a C-compatible struct or union",
+              "a nested struct or union"
+            ],
+            [
+              "a blank `_` field",
+              "padding"
+            ]
+          ]
+        }
+      },
+      {
+        "id": "unions",
+        "title": "Unions",
+        "text": "Ocean's `union` is C's untagged union: every field starts at offset 0 and shares the same bytes. A union of C-compatible fields passes by value like the C union.",
+        "code": "package main;\n\nimport \"io\";\n\nunion Bits { value f32; raw u32; }\n\nfunc main() {\n    bits := Bits{value: 1.0};\n    io.Println(bits.raw);\n}",
+        "note": "",
+        "after": "The types page describes unions in full, including the plain-data rule for their fields.",
+        "links": [
+          {
+            "label": "Unions",
+            "href": "/docs/language/types/#section-unions"
+          }
+        ]
+      },
+      {
+        "id": "layout",
+        "title": "Matching packed and aligned layouts",
+        "text": "C code often changes a struct's layout with `__attribute__((packed))`, `aligned(n)`, `#pragma pack`, or `alignas`. Ocean has the same controls as field modifiers, and a struct that uses them passes by value just as the C struct does.",
+        "code": "package main;\n\nimport \"io\";\n\npack struct Wire { kind u8; id u32; }\n\nstruct Padded { tag u8; _ buffer<u8, 3>; value i32; }\n\nfunc main() {\n    io.Println(sizeof(Wire), sizeof(Padded));\n}",
+        "note": "",
+        "after": "`Wire` has no padding, so it occupies 5 bytes, as the packed C struct would. `Padded` writes out the 3 bytes C would insert after `tag` anyway; blank fields are mostly useful for reproducing padding a C struct names explicitly, such as `reserved` arrays. The types page explains the modifiers.",
+        "table": {
+          "headers": [
+            "C",
+            "Ocean"
+          ],
+          "rows": [
+            [
+              "`struct __attribute__((packed)) S { … }`",
+              "`pack struct S { … }`"
+            ],
+            [
+              "a member with `__attribute__((packed))`",
+              "`pack name T;`"
+            ],
+            [
+              "`alignas(16)` or `aligned(16)` on a member",
+              "`align(16) name T;`"
+            ],
+            [
+              "`#pragma pack(2)`",
+              "`pack align(2)` on each field that moves"
+            ],
+            [
+              "unnamed padding bytes",
+              "a blank field `_ buffer<u8, N>;`"
+            ]
+          ]
+        },
+        "links": [
+          {
+            "label": "Packed and aligned fields",
+            "href": "/docs/language/types/#section-pack-align"
+          }
+        ]
+      },
+      {
+        "id": "bitfields",
+        "title": "Bitfields and opaque structs",
+        "text": "Ocean structs can have bitfields, and `ocean cgen` reproduces C bitfield records with packed bitfields and blank padding bits. A struct with bitfields cannot be passed by value, though: pass a pointer to it instead.\n\nA struct C only uses through pointers, or one whose fields you don't need, can be declared opaque. Give it the C size with a sized buffer, raised to the C alignment if needed, and only ever handle pointers to it.",
+        "code": "package main;\n\nstruct File { _opaque u8; }      // never created in Ocean, only pointed to\n\nextern *File fopen(buffer<const i8> path, buffer<const i8> mode);\nextern i32 fclose(*File file);\n\nfunc main() {\n    file := extern.fopen(\"/dev/null\\0\".data, \"r\\0\".data);\n    if ((file -> int) != 0) extern.fclose(file);\n}",
+        "note": ""
+      },
+      {
+        "id": "anonymous",
+        "title": "Nested and anonymous members",
+        "text": "C structs often contain an unnamed union or struct. Ocean has anonymous struct and union types that you can use as a field's type, so the layout matches without inventing a name.",
+        "code": "package main;\n\nstruct Event {\n    kind i32;\n    data union { key i32; position struct { x f32; y f32; }; };\n}\n\nfunc main() {\n    e := Event{kind: 1};\n    e.data.position.x = 2.5;\n}",
+        "note": "",
+        "after": "C11 anonymous members, whose fields C reaches as `e.key` directly, get a field name in Ocean. `ocean cgen` names them `anon1`, `anon2`, and so on."
+      },
+      {
+        "id": "mirrors",
+        "title": "Struct declarations in several packages",
+        "text": "When two packages declare the same C function, their declarations must agree. For struct parameters, that means each package may declare its own copy of the struct, as long as the copies mirror each other: the same name, the same kind (struct or union, packed or not), and fields with the same names, modifiers, and types. Pointer-like parameters always agree with each other, since C sees one pointer.",
+        "code": "",
+        "note": ""
+      }
+    ]
+  },
+  {
+    "slug": "c-interop/callbacks-and-variables",
+    "group": "C interop",
+    "title": "Function pointers and C variables",
+    "description": "Pass Ocean functions to C as callbacks, call C function pointers, and read and write C global and thread-local variables.",
+    "sections": [
+      {
+        "id": "extern-func-types",
+        "title": "C function pointer types",
+        "text": "`extern func(P...) R` is the type of a C function pointer: a plain code address, called with the C calling convention. Its parameters and result follow the same rules as an `extern func` definition: C scalars, pointers, buffers, other `extern func` types, and C-compatible structs, with at most one result (write `void` or leave it out for none).\n\nValues come from three places. `&extern.name` gives the address of a C function or `extern func` declared in the package, C hands them over as results, fields, or globals, and `->` converts a raw pointer or integer into one.",
+        "code": "",
+        "note": ""
+      },
+      {
+        "id": "callbacks",
+        "title": "Passing an Ocean function to C",
+        "text": "To give C a callback, write it as an `extern func` and pass `&extern.name`. Here `qsort` from the C library sorts an Ocean array with an Ocean comparison function.",
+        "code": "package main;\n\nimport \"io\";\n\nextern void qsort(*void base, uint count, uint size, extern func(*const void, *const void) i32 compare);\n\nextern func ascending(a *const void, b *const void) i32 {\n    x := *(a -> (*const i32));\n    y := *(b -> (*const i32));\n    return x < y ? -1 : (x > y ? 1 : 0);\n}\n\nfunc main() {\n    values := []i32{5, 1, 4, 2};\n    extern.qsort(values.data, len(values) -> uint, sizeof(i32) -> uint, &extern.ascending);\n    io.Println(values);\n}",
+        "note": "",
+        "after": "C may call the function from any thread, including threads C created. The function runs ordinary Ocean code there (allocation, `defer`, and `recover` all work), but such a thread is not an Ocean thread, so the parts of the `threads` package that need the calling thread's ID panic. Ordinary Ocean closures (`func(...)` values) cannot be passed to C; only `extern func`s can."
+      },
+      {
+        "id": "calling",
+        "title": "Calling a function pointer",
+        "text": "Call a value of an `extern func` type like any function: `f(args)`. The arguments are passed exactly as for an extern call. Calling a null function pointer panics, as calling an uninitialized function value does.",
+        "code": "package main;\n\nimport \"io\";\n\nextern i32 abs(i32 value);\n\nfunc apply(f extern func(i32) i32, value i32) i32 {\n    return f(value);\n}\n\nfunc main() {\n    io.Println(apply(&extern.abs, -9));\n}",
+        "note": "",
+        "after": "For `->`, an `extern func` type behaves as a raw pointer: it converts to and from any pointer, unsized buffer, or integer, which is how you would use the result of `dlsym`. Converting it to an unrelated pointer type is unchecked, just as a cast in C is. Function pointer types are identical when their parameter and result types are, compare with `==`, and convert automatically to `*void`."
+      },
+      {
+        "id": "variables",
+        "title": "C global variables",
+        "text": "`extern T name;` declares a global variable that C defines. Use it as `extern.name`: read it, assign it, and take its address, which is a `*T`. Ocean doesn't manage its memory. `export extern` shares the declaration with other packages, just as it does for functions.",
+        "code": "package main;\n\nimport \"io\";\n\nextern i32 opterr;\n\nfunc main() {\n    extern.opterr = 0;\n    io.Println(extern.opterr);\n}",
+        "note": "",
+        "after": "The variable's type must be a C type: a scalar, a pointer, an `extern func` type, a C-compatible struct, or a sized `buffer<T, N>` for a C array. Because a variable shares C's storage instead of passing a copy, its struct may also have bitfields, but Ocean doesn't check that they are placed where C places them; `ocean cgen` arranges them to match. If the variable holds a function pointer, `extern.name(args)` calls through it. Declare a variable C defines as `const` with `extern const T name;`: Ocean code can read it but not assign it, and its address is a read-only `*const T`."
+      },
+      {
+        "id": "thread-local",
+        "title": "Thread-local variables",
+        "text": "`extern thread_local T name;` declares a C `_Thread_local` variable. Each thread reads, writes, and takes the address of its own instance. Every declaration of the variable must agree on `thread_local`.\n\nWebAssembly modules cannot import C variables at all, thread-local or not.",
+        "code": "",
+        "note": ""
+      },
+      {
+        "id": "macros",
+        "title": "Variables that are really macros",
+        "text": "Some well-known C \"variables\" are macros, so there is no symbol to declare. glibc defines `errno` as `(*__errno_location())`, and macOS defines `stdin` as `__stdinp`. Declare the function or variable behind the macro instead, using target blocks where platforms differ.",
+        "code": "package main;\n\nimport \"io\";\n\ntarget linux { extern *i32 __errno_location(); }\ntarget macos { extern *i32 __error(); }\n\nfunc errno() i32 {\n    target linux { return *extern.__errno_location(); }\n    target macos { return *extern.__error(); }\n    return 0;\n}\n\nfunc main() {\n    io.Println(errno());\n}",
+        "note": "",
+        "after": "`ocean cgen` does this for you: it turns such a macro into an accessor function named after it with a `_ptr` suffix, such as `Errno_ptr()`, which returns a pointer to the variable.",
+        "links": [
+          {
+            "label": "Target blocks",
+            "href": "/docs/language/packages-and-imports/#section-target-blocks"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "c-interop/calling-ocean",
+    "group": "C interop",
+    "title": "Calling Ocean from C",
+    "description": "Export Ocean functions with extern func, build a library and its C header, and link one or more Ocean libraries into a C program.",
+    "sections": [
+      {
+        "id": "extern-func",
+        "title": "Exporting a function to C",
+        "text": "Ocean names its functions internally (a function `double` in a package becomes a symbol like `ocean.__pkg0_double`) and passes them a hidden argument, so C cannot call them directly. An `extern func` is an Ocean function compiled under its exact name with the C calling convention: `extern func double(...)` produces a C symbol called `double` that any C code can declare and call.\n\nAn `extern func` uses the C calling convention, so Ocean code calls it the same way it calls C: with the `extern.` prefix, even inside its own package (where no `extern` declaration is needed). Calling it by its bare name, or using it as a function value, is an error.",
+        "code": "package main;\n\nimport \"io\";\n\n// The behavior lives in an ordinary Ocean function that other packages and tests can use.\nfunc Behavior(x, y i32) i32 {\n    return x + y;\n}\n\n// Thin wrappers export it to C under these exact names.\nextern func half(arg i32) float {\n    return arg->float / 2;\n}\n\nextern func double(x i32) i32 {\n    return Behavior(x, x);\n}\n\nfunc main() {\n    io.Println(extern.half(5), extern.double(21), extern.double(extern.double(21)));\n}",
+        "note": "",
+        "after": "The idiomatic style is the one above: keep the behavior in a normal Ocean function and make the `extern func` a thin layer that adapts it to C. An `extern func` is not visible to other packages, even when capitalized, unless it is declared `export extern func`. Other packages then call it as `pkg.name(...)` with the C calling convention. Another package can also reach any `extern func` through its C symbol, with a matching `extern` declaration such as `extern i32 double(i32 x);`."
+      },
+      {
+        "id": "rules",
+        "title": "What can cross the boundary",
+        "text": "An `extern func` cannot be a method, generic, or variadic, and has at most one result. Its parameters and result must be types C understands.",
+        "code": "",
+        "note": "",
+        "table": {
+          "headers": [
+            "Allowed",
+            "Not allowed"
+          ],
+          "rows": [
+            [
+              "`bool` and every float type C has",
+              "`string` (take a `buffer<i8>` instead)"
+            ],
+            [
+              "integers of 8, 16, 32, 64, or 128 bits",
+              "arrays, dynamic arrays, maps, enums"
+            ],
+            [
+              "pointers, including `*void` and `*const T`",
+              "interfaces and function values"
+            ],
+            [
+              "unsized `buffer<T>` (received as a C pointer)",
+              "structs that are not C-compatible"
+            ],
+            [
+              "`extern func` types and C-compatible structs and unions",
+              "more than one result"
+            ]
+          ]
+        }
+      },
+      {
+        "id": "names",
+        "title": "Naming extern funcs",
+        "text": "The name of an `extern func` is a global C symbol, so the compiler rejects names that would clash. Those are another `extern func` with the same name, `main` and `init`, names starting with `oc_` or `ocean_` (the Ocean runtime's), names C reserves (starting with `__`, or with `_` and a capital letter), and C functions that the compiler, the runtime, or a standard package you use relies on, such as `exit`, `memcpy`, `malloc`, `free`, `getenv`, and `write`.",
+        "code": "",
+        "note": "The compiler cannot see other C code linked into your program. If another object file defines the same symbol, linking fails, but a function of the same name in a shared library (including the C library) is silently replaced for the whole program. Choose distinctive names, for example with a library prefix."
+      },
+      {
+        "id": "library",
+        "title": "Building a library for C",
+        "text": "Any package that is not `main` builds into a library object with `ocean build`. Its `extern func`s are the library's C entry points. Add `--header` to also write a C header that declares them.",
+        "code": "package mathlib;\n\nstruct Point { x f64; y f64; }\n\noffset := 100;\n\nfunc Behavior(x, y i32) i32 {\n    return x + y + offset->i32;\n}\n\nextern func mathlib_add(x, y i32) i32 {\n    return Behavior(x, y);\n}\n\nextern func mathlib_mid(a, b Point) Point {\n    return Point{(a.x + b.x) / 2, (a.y + b.y) / 2};\n}",
+        "note": ""
+      },
+      {
+        "id": "build-library",
+        "title": "Building the object and header",
+        "text": "Build the package, writing the header next to the object, then link the object into a C program like any other.",
+        "code": "ocean build --header mathlib.h -o mathlib.o .\nclang main.c mathlib.o -o app",
+        "note": "",
+        "lang": "Terminal",
+        "after": "Without `-o`, the object is named after the package, `mathlib.o`. The generated `mathlib.h` uses `<stdint.h>` and `<stdbool.h>` types, wraps its declarations in `extern \"C\"` for C++, and defines every C-compatible struct the functions pass, so C code can use `struct Point` directly."
+      },
+      {
+        "id": "use-from-c",
+        "title": "Using the library from C",
+        "text": "Include the generated header and call the functions. Calling `mathlib_add(1, 2)` returns `103`, which shows that the library's global variable was initialized before `main` ran.",
+        "code": "#include <stdio.h>\n#include \"mathlib.h\"\n\nint main(void) {\n    struct Point m = mathlib_mid((struct Point){0, 0}, (struct Point){4, 2});\n    printf(\"%d %.1f %.1f\\n\", mathlib_add(1, 2), m.x, m.y);   /* 103 2.0 1.0 */\n}",
+        "note": "",
+        "lang": "C"
+      },
+      {
+        "id": "header",
+        "title": "The generated header",
+        "text": "`ocean build --header out.h` (also `-h out.h` or `--header=out.h`) declares the `extern func`s of every package in the build except the standard library. Pointers to types C cannot spell become `void *`, and `*const T` becomes `const T *`. Each struct is tagged with its Ocean name, prefixed with its package name (`pkg_Name`) when another package's struct already took the name. A parameter named with a C keyword is left unnamed.",
+        "code": "",
+        "note": ""
+      },
+      {
+        "id": "initialization",
+        "title": "Initialization and the main thread",
+        "text": "A library initializes its packages (setting up global variables) exactly once, from a load-time constructor, so it is done before the C program's `main` starts, or before `dlopen` returns for a shared object. If C calls an `extern func` even earlier, for example from its own load-time constructor, that call runs the initialization first. Package initialization may itself call the library's `extern func`s, which see the globals set up so far. A call from another thread that arrives before initialization has finished stops the process with a fatal error, so don't start threads that call into the library from a C constructor.\n\nA library called from C has no Ocean `main`, which has a few consequences. `os.Args()` holds the host program's command line where the platform makes it available (Linux, macOS, and Windows; it is empty on WebAssembly). The thread that runs the load-time constructor, normally the C program's main thread, is the one the threads runtime treats as the main thread, and calling `threads.Return()` from an `extern func` running on it ends the whole process. A panic that reaches the outermost Ocean frame of a C call stops the process, as it would in `main`.",
+        "code": "",
+        "note": ""
+      },
+      {
+        "id": "several-libraries",
+        "title": "Several Ocean libraries in one program",
+        "text": "Each Ocean library carries a private copy of the Ocean runtime, and its object file exports only its `extern func`s. Several Ocean libraries therefore link into one C program side by side, each with its own heap, globals, and threads runtime. Values move between them only through C.\n\nTo build a library this way, the compiler merges the program and the runtime with `llvm-link` and hides everything but the `extern func`s with `opt`, using the LLVM tools next to Clang or on your `PATH`. Without those tools, a library for Linux has its other symbols made local with `llvm-objcopy` (or `objcopy`) instead. On other targets the build prints a note that the library cannot share a C program with another Ocean library.",
+        "code": "",
+        "note": ""
+      },
+      {
+        "id": "executables",
+        "title": "Extern funcs in executables",
+        "text": "A `main` package can define `extern func`s too, for example as callbacks. In a dynamically linked executable they are also placed in the dynamic symbol table, so shared objects the program loads at run time, and `dlsym`, can find them. The executable's other symbols are not exported. On WebAssembly each `extern func` is exported from the module under its name.",
+        "code": "",
+        "note": ""
+      }
+    ]
+  },
+  {
+    "slug": "c-interop/linking",
+    "group": "C interop",
+    "title": "Linking C libraries",
+    "description": "Add C libraries to a build with link in ocean.mod or -ldflags, link your own C objects, and handle platform differences.",
+    "sections": [
+      {
+        "id": "automatic",
+        "title": "What is linked automatically",
+        "text": "Every program is linked with the C library, so functions such as `puts`, `malloc`, and `qsort` need only a declaration. The compiler also adds what the standard library needs: libffi for C variadic calls whose arguments are only known at run time, the threads runtime when a program uses threads, and libcurl for `net/http`. Any other library has to be named.",
+        "code": "",
+        "note": ""
+      },
+      {
+        "id": "mod-link",
+        "title": "Naming libraries in ocean.mod",
+        "text": "A `link` line in `ocean.mod` adds inputs to the final link of every executable that uses a package of the module, whether directly or through other modules. It is the way to make a binding package bring its library along.",
+        "code": "module example.com/zlib\n\nocean 0.1\n\nlink z\n\nlink (\n    libs/helpers.o\n    vendor/libfoo.a\n)",
+        "note": "",
+        "lang": "ocean.mod",
+        "after": "Each word is either a library name, passed to the linker as `-l<name>` (`link z` links zlib), or a file inside the module: a path containing `/`, or ending in `.o`, `.obj`, `.a`, `.lib`, `.so`, `.dylib`, `.bc`, or `.ll`, relative to the module root. A file must exist and stay inside the module. Linker options (anything starting with `-`) are rejected, so a dependency can add libraries and its own objects, but cannot otherwise change how your program is linked.\n\nThe compiler orders inputs so that static archives resolve in a single pass: they come after the program's object, and every package's libraries come before those of the packages it depends on. When a module's packages sit on both sides of another module in the import graph, its libraries are listed again around that module's. To make one library come after another that needs it, list it again: `link support consumer support`. An object file is linked whole wherever it appears, so it is listed only once. A library build ignores `link` lines, because the program that links the library links them."
+      },
+      {
+        "id": "ldflags",
+        "title": "Libraries for one build",
+        "text": "To add libraries for a single build, pass linker flags with `-ldflags`. `-lname` links a library and `-Ldir` adds a directory to search; `-l name` and `-L dir` also work. These come after the modules' `link` inputs.",
+        "code": "ocean build -ldflags \"-lz -L/opt/zlib/lib\" -o app .\nocean run -ldflags \"-lsqlite3\" .",
+        "note": "",
+        "lang": "Terminal"
+      },
+      {
+        "id": "own-c-code",
+        "title": "Linking your own C code",
+        "text": "To call C you wrote yourself, compile it to an object or archive and list it in `ocean.mod`. Since the path is relative to the module, the object travels with the module to everyone who depends on it.",
+        "code": "clang -c -O2 csrc/helpers.c -o libs/helpers.o\nocean build -o app .",
+        "note": "",
+        "lang": "Terminal",
+        "after": "`link` also accepts LLVM bitcode and IR files (`.bc`, `.ll`). For several targets, build an object per target and select the right one at link time, or, for small functions, translate a `static inline` C function with `ocean cgen`, which embeds it as per-target assembly so there is nothing extra to link."
+      },
+      {
+        "id": "platforms",
+        "title": "Platform differences",
+        "text": "C declarations often differ between platforms: a function exists only on Linux, a type has a different size on Windows, or a variable is a macro on macOS. Put such declarations in target blocks, which hold code for some targets only and can declare the same name differently in each.",
+        "code": "package main;\n\ntarget linux, macos { extern i32 getpid(); }\ntarget windows { extern i32 _getpid(); }\n\nfunc pid() i32 {\n    target linux, macos { return extern.getpid(); }\n    target windows { return extern._getpid(); }\n    return 0;\n}\n\nfunc main() {\n    pid();\n}",
+        "note": "",
+        "after": "`ocean check --all-targets` checks a package once for every supported target, so code in every target block gets checked, without needing any target toolchain.",
+        "links": [
+          {
+            "label": "Target blocks",
+            "href": "/docs/language/packages-and-imports/#section-target-blocks"
+          }
+        ]
+      },
+      {
+        "id": "static",
+        "title": "Static linking and WebAssembly",
+        "text": "`ocean build --static` links the executable statically, which needs static versions of every C library it uses (including those named by `link`). On WebAssembly there is no C library to link against: functions the module does not define are imported from the `env` module, and the JavaScript host must supply them.",
+        "code": "",
+        "note": "",
+        "links": [
+          {
+            "label": "WebAssembly",
+            "href": "/docs/tooling/webassembly/"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "c-interop/cgen",
+    "group": "C interop",
+    "title": "Generating bindings with ocean cgen",
+    "description": "Translate C headers into an Ocean package with ocean cgen: what it generates, its options, multi-target output, and what it leaves out.",
+    "sections": [
+      {
+        "id": "overview",
+        "title": "What cgen does",
+        "text": "`ocean cgen` reads C headers and writes an Ocean source file that declares the library's interface: its structs, unions, typedefs, enums, constant macros, global variables, and functions. The output is meant to be checked in and used as a package, so the rest of your program calls the library through ordinary imports.\n\nClang is the source of truth. cgen asks Clang for the declarations and types, the preprocessor for macros, and probe programs for constant values and struct layouts, so no C is parsed by hand and the result matches what your C compiler sees.",
+        "code": "",
+        "note": ""
+      },
+      {
+        "id": "quick-start",
+        "title": "Binding zlib",
+        "text": "Create a package directory for the bindings and run cgen on the header. A system header can be named the way `#include` names it.",
+        "code": "mkdir zlib\nocean cgen -p zlib -o zlib/zlib.oc zlib.h",
+        "note": "",
+        "lang": "Terminal",
+        "after": "Then add `link z` to your `ocean.mod`, so every program that uses the package links zlib."
+      },
+      {
+        "id": "using",
+        "title": "Using the bindings",
+        "text": "Import the generated package like any other package in your module.",
+        "code": "package main;\n\nimport \"io\";\nimport \"example.com/app/zlib\";\n\nfunc main() {\n    text := \"hello hello hello hello hello\";\n    bound := zlib.compressBound(len(text) -> u64);\n    out := [bound -> int]u8;\n    size := bound;\n    status := zlib.compress(out.data, &size, text.data -> buffer<const u8>, len(text) -> u64);\n    if (status != zlib.Z_OK) panic \"compress failed\";\n    io.Println(len(text), \"bytes became\", size);\n}",
+        "note": "",
+        "after": "Functions and global variables keep their C names (`zlib.compress`). Types and constants are capitalized so that they are exported (`zlib.Z_OK`, `zlib.Z_stream`)."
+      },
+      {
+        "id": "options",
+        "title": "Options",
+        "text": "",
+        "code": "",
+        "note": "",
+        "after": "The headers come last, as file paths or as system header names such as `zlib.h` or `SDL2/SDL.h`. cgen refuses to write `-o` over one of the headers it reads, even through a link. It prints usage with `ocean cgen --help`.",
+        "table": {
+          "headers": [
+            "Option",
+            "Effect"
+          ],
+          "rows": [
+            [
+              "`-o file.oc`",
+              "Write to this file instead of standard output"
+            ],
+            [
+              "`-p name`",
+              "Package name of the output (default: from the header's name)"
+            ],
+            [
+              "`--raw`",
+              "Keep every C name and export nothing: plain `extern` declarations, for use inside one package"
+            ],
+            [
+              "`--targets list`",
+              "Generate for several targets at once (see below)"
+            ],
+            [
+              "`-I dir`, `-isystem dir`",
+              "Add an include directory or a system include directory, as for Clang"
+            ],
+            [
+              "`-D name[=value]`, `-U name`",
+              "Define or undefine a macro before reading the headers"
+            ]
+          ]
+        }
+      },
+      {
+        "id": "coverage",
+        "title": "Which declarations are translated",
+        "text": "cgen translates the declarations in the headers you name. A header given as a path also covers the other headers in its directory. A system header named with a directory (`SDL2/SDL.h`) covers that directory, and one named without (`zlib.h`) covers only itself, plus the `bits/` headers it includes. A header with no declarations of its own, such as glibc's `poll.h`, which only includes `sys/poll.h`, covers the headers it includes. In headers covered this way, names reserved to the C implementation (`__x`, `_X`) are left out.\n\nTypes the covered headers use from other headers are translated as needed. A struct used only through pointers becomes an opaque type, and other typedefs resolve to their underlying types.",
+        "code": "",
+        "note": ""
+      },
+      {
+        "id": "output",
+        "title": "What the output looks like",
+        "text": "Here is part of the zlib output:",
+        "code": "// Code generated by \"ocean cgen -p zlib -o zlib/zlib.oc zlib.h\"; DO NOT EDIT.\n// Generated for x86_64-linux; regenerate with --targets for other targets.\n\npackage zlib;\n\n// struct internal_state is incomplete in C: use it only through pointers\nstruct Internal_state { _opaque u8; }\n\nstruct Z_stream_s {\n    next_in buffer<u8>;\n    avail_in u32;\n    total_in u64;\n    msg buffer<i8>;\n    state *Internal_state;\n    zalloc Alloc_func;\n    opaque *void;\n    // …\n}\n\ntype Z_stream = Z_stream_s;\ntype Z_streamp = *Z_stream_s;\n\nZ_OK: const i32 = 0;\n\nexport extern buffer<const i8> zlibVersion();\nexport extern i32 deflate(Z_streamp strm, i32 flush);\n\nfunc DeflateInit(strm Z_streamp, level i32) i32 { return extern.deflateInit_(strm, level, ZLIB_VERSION.data, sizeof(Z_stream) -> i32); }\n\n// Not translated:\n//   macro zlib_version: a string constant that is not a literal (concatenated macros are not evaluated)",
+        "note": "",
+        "after": "The trailing `Not translated` comment lists everything cgen skipped and why, so you can see at a glance what you might need to declare by hand."
+      },
+      {
+        "id": "types",
+        "title": "How C types are translated",
+        "text": "C integer and float types map by their size on the target, as listed on the C types page; `long` becomes `i32` on Windows and WebAssembly. `char *` becomes `buffer<i8>` and `void *` becomes `*void`. A pointer to a const type (`const char *`, `const void *`, `const T *`, or through a typedef of a const type) becomes the read-only `buffer<const i8>`, `*const void`, or `*const T`. A const pointer such as `char *const` does not make its pointee const. Function pointers become `extern func` types, or `*void` when they are variadic or can't be expressed. Arrays become `buffer<T, N>`, and an array with no size becomes `buffer<T, 1>` with a comment. Typedefs become aliases (`type T = U;`).\n\n`__int128` becomes `varint(128)`, `_Float16` and `__fp16` become `f16`, `__bf16` becomes `bf16`, and `_Float128` becomes `f128`. `long double` becomes the target's long double type (`f80`, `f128`, or `f64`), and `float _Complex`, `double _Complex`, and `long double _Complex` become `complex64`, `complex128`, and `complex<T>` of the target's long double. A struct holding a `long double` wider than `double` is usable only through pointers. A `va_list` becomes the type the target gives it.",
+        "code": "",
+        "note": "",
+        "links": [
+          {
+            "label": "C types in Ocean",
+            "href": "/docs/c-interop/types/"
+          }
+        ]
+      },
+      {
+        "id": "records",
+        "title": "Structs and unions",
+        "text": "A struct or union whose layout Ocean can reproduce gets its fields, placed at the offsets Clang reports. Where `packed` or `aligned` attributes or `#pragma pack` move a field, it gets `pack` or `align(n)`. A record C aligns more strictly than its fields gets `align(n)` on its first field, and blank `_ buffer<u8, N>` fields fill any other gaps. Such structs pass by value as C passes them, so functions that take or return them are translated.\n\nA C union becomes an Ocean `union`. An unnamed struct or union inside a record becomes an anonymous `struct { … }` or `union { … }` field, and a C11 anonymous member gets the field name `anon1`, `anon2`, and so on.\n\nRecords with bitfields get their fields too. Each bitfield becomes a packed bitfield, the bits C skips become blank padding bitfields, and cgen checks every bitfield's offset against Clang's layout. A record Ocean cannot lay out the same way becomes an opaque struct with the C size. Functions that pass records with bitfields or opaque storage by value are not translated.",
+        "code": "",
+        "note": ""
+      },
+      {
+        "id": "constants",
+        "title": "Enums and constant macros",
+        "text": "Enum constants, and object-like macros whose value is an integer, float, or string constant, become `const` globals of their C type: `Z_OK: const i32 = 0;`. An enum type becomes an alias of the integer type Clang gives it on the target, and its constants have that type. String constants must be literals (adjacent literals are joined). A `long double` constant keeps its full precision.\n\nA wide string macro (`L\"x\"`, `u\"x\"`, `U\"x\"`) becomes a constant buffer of its code units, including the terminating zero: `W: const buffer<i32, 2> = {120, 0};` for a `wchar_t` string on Linux. Copy it into a variable to pass it to C.",
+        "code": "",
+        "note": ""
+      },
+      {
+        "id": "macros",
+        "title": "Function-like macros",
+        "text": "A function-like macro whose body is a single call of a translated function becomes an exported Ocean function that makes the call. zlib's `deflateInit(strm, level)` expands to a call of `deflateInit_` with the version string and struct size filled in, so cgen writes:",
+        "code": "func DeflateInit(strm Z_streamp, level i32) i32 { return extern.deflateInit_(strm, level, ZLIB_VERSION.data, sizeof(Z_stream) -> i32); }",
+        "note": "",
+        "after": "The parameters take the types of the parameters they are passed to. The call's other arguments may be numbers, strings, `NULL`, other translated constants, and casts or `sizeof` of C types. A macro that calls a variadic function, passes a computed expression, or leaves a parameter without a type is listed as not translated. Other function-like macros, such as `MIN(a, b)` or `FD_SET`, are not translated; write them as Ocean functions.\n\nA macro that stands for a variable, such as glibc's `errno` (`(*__errno_location())`) or macOS's `stdin` (`__stdinp`), becomes an accessor function that returns a pointer to it, named after the macro with a `_ptr` suffix: `Errno_ptr()`."
+      },
+      {
+        "id": "functions",
+        "title": "Functions and globals",
+        "text": "Each function the library links becomes an `export extern` declaration, called from other packages under its C name (`zlib.deflate(...)`); no wrappers are generated. Global variables become `export extern` variables, thread-local ones `export extern thread_local`, and const ones `export extern const`.\n\nA function or global C binds to a different symbol with an asm label (glibc's `scanf` is `__isoc99_scanf`) keeps the label. One whose C name is an Ocean keyword or type name, such as `match` or `string`, is declared with an underscore appended (`match_`), and an `asm(\"...\")` label naming its C symbol.",
+        "code": "",
+        "note": ""
+      },
+      {
+        "id": "static-inline",
+        "title": "Static inline functions",
+        "text": "Many modern C APIs define small functions as `static inline` in the header, so the library has no symbol for them. cgen compiles each one for the target with Clang and embeds the resulting machine code as an `asm` block in an exported Ocean function of the same name, inside a target block. `static inline double scale(double x)` becomes `func Scale(x f64) f64`, with nothing extra to link.\n\nVariadic inline functions, and all inline functions on WebAssembly, are listed as not translated. A `static` variable inside such a function keeps one instance per Ocean program.",
+        "code": "",
+        "note": ""
+      },
+      {
+        "id": "naming",
+        "title": "How names are chosen",
+        "text": "Functions and variables keep their C names. Types and constants are capitalized to export them (`z_stream` becomes `Z_stream`), choosing names that don't collide with the exported functions and variables. Typedef names are chosen before struct, union, and enum tags. A tag whose leading underscores would collide when stripped keeps them, and if nothing else names it, it gets an `S` prefix instead (`struct _Foo` next to `typedef int Foo;` becomes `struct S_Foo`).\n\nWith `--raw`, cgen keeps every C name as it is and declares functions and globals with plain `extern`, so the output is for use inside a single package.",
+        "code": "",
+        "note": ""
+      },
+      {
+        "id": "targets",
+        "title": "Generating for several targets",
+        "text": "By default, cgen generates for the build target (your machine, or the `OCOS`/`OCARCH` target). C headers differ between platforms, so a package meant to build everywhere should be generated for every target with `--targets`. cgen then writes declarations that are the same everywhere once, and puts the rest in target blocks.",
+        "code": "ocean cgen --targets installed -p zlib -o zlib/zlib.oc zlib.h\nocean cgen --targets x86_64-linux,aarch64-macos,x86_64-windows -o sdl.oc SDL2/SDL.h",
+        "note": "",
+        "lang": "Terminal",
+        "after": "`--targets` takes a list of targets, or `native` (every native target), `all` (native targets and WebAssembly), or `installed` (every target whose C headers are available). Generated names are the same on every target: a name that collides on any target is renamed on all of them."
+      },
+      {
+        "id": "headers",
+        "title": "Headers for other targets",
+        "text": "Each target needs its C headers, but only the headers: a sysroot with just the C library's headers is enough. cgen looks in the host's own headers (for the host target), the managed toolchain for that target (installed with `ocean target`), `OCEAN_SYSROOT`, and system cross toolchains.\n\ncgen refuses a target whose `<stdlib.h>` cannot be found, or is found only in the host's include directories, rather than letting Clang quietly use the host's headers for another platform. `OCEAN_SYSROOT` applies to every target and is checked the same way; `OCEAN_SYSROOT=/` selects the host's headers. On a Debian or Ubuntu host, `libc6-dev:<arch>` (multiarch) provides a target's headers, and the `libc6-dev-<arch>-cross` packages are found next to `gcc-<arch>-linux-gnu`, or with `OCEAN_SYSROOT=/usr/<arch>-linux-gnu`, which cgen suggests when it refuses.",
+        "code": "",
+        "note": "",
+        "links": [
+          {
+            "label": "Managing target toolchains",
+            "href": "/docs/tooling/cli/#section-targets"
+          }
+        ]
+      },
+      {
+        "id": "limits",
+        "title": "Limitations",
+        "text": "Some C cannot be expressed in Ocean, and cgen lists it in the `Not translated` comment instead: function-like macros other than function aliases, macros whose value is computed rather than a literal, declarations using vector types, variadic `static inline` functions, `static inline` functions that share writable static variables, functions passing records with bitfields or GNU empty structs by value, and functions whose calling-convention attribute changes how C calls them on the target (such as `ms_abi` outside Windows, or `vectorcall`). Ocean always calls C functions with the target's default convention. Records C aligns to more than 4096 bytes keep a comment, because an Ocean variable of that type may be less aligned than C expects.",
         "code": "",
         "note": ""
       }
@@ -1651,7 +2500,7 @@ export const docs: Doc[] = [
     "slug": "tooling/cli",
     "group": "Tooling",
     "title": "Compiler & CLI",
-    "description": "Every ocean command and option, how builds are cached, static linking, diagnostics, and environment variables.",
+    "description": "Every ocean command and option, how builds are cached, static linking, C bindings, diagnostics, and environment variables.",
     "sections": [
       {
         "id": "commands",
@@ -1680,6 +2529,14 @@ export const docs: Doc[] = [
             [
               "`ocean test [locations…]`",
               "Build and run a package's tests"
+            ],
+            [
+              "`ocean check --all-targets [location]`",
+              "Check a package once for every supported target"
+            ],
+            [
+              "`ocean cgen [options] header…`",
+              "Translate C headers into an Ocean package of bindings"
             ],
             [
               "`ocean target --list`",
@@ -1723,9 +2580,16 @@ export const docs: Doc[] = [
       {
         "id": "check",
         "title": "ocean check",
-        "text": "`ocean check` runs the whole compilation pipeline, including code generation and a trial native link, but then discards the result. A program that passes `check` builds with the same compiler and toolchain. It also checks the package's test files, without running them, and exits with a nonzero status if anything fails.\n\nBecause it goes all the way to native code, `check` needs Clang, just like `build`.",
-        "code": "",
-        "note": ""
+        "text": "`ocean check` runs the whole compilation pipeline, including code generation and a trial native link, but then discards the result. A program that passes `check` builds with the same compiler and toolchain. It also checks the package's test files, without running them, and exits with a nonzero status if anything fails.\n\nBecause it goes all the way to native code, `check` needs Clang, just like `build`.\n\n`ocean check --all-targets` checks the package and its tests once for every supported target, selecting each target's target blocks, and prints `ok` or `FAIL` with the diagnostics for each. It stops before Clang, so it needs no target toolchains, which makes it a quick way to confirm that platform-specific code compiles everywhere.",
+        "code": "$ ocean check --all-targets .\nok   x86_64-linux\nok   aarch64-linux\nok   riscv64-linux\nok   x86_64-macos\nok   aarch64-macos\nok   x86_64-windows\nok   aarch64-windows\nok   wasm-js",
+        "note": "",
+        "lang": "Terminal",
+        "links": [
+          {
+            "label": "Target blocks",
+            "href": "/docs/language/packages-and-imports/#section-target-blocks"
+          }
+        ]
       },
       {
         "id": "run",
@@ -1738,10 +2602,10 @@ export const docs: Doc[] = [
       {
         "id": "build",
         "title": "ocean build",
-        "text": "For a `main` package, `ocean build` produces an executable named after the package directory, or the name given with `-o`. For any other package it produces a native library object, `<package>.o`, which can be linked into other programs; its `extern func` definitions are the functions C code can call (see C interop). If compilation or linking fails, the previous output file is left untouched.",
+        "text": "For a `main` package, `ocean build` produces an executable named after the package directory, or the name given with `-o`. For any other package it produces a native library object, `<package>.o`, which can be linked into other programs; its `extern func` definitions are the functions C code can call. If compilation or linking fails, the previous output file is left untouched.",
         "code": "",
         "note": "",
-        "after": "A variable set with `-X` must be declared as `string` or initialized with a string literal; anything else is an error. Its original initializer is skipped, so any call in it never runs.\n\nStatic linking needs static versions of the system libraries (and of libffi or libcurl if your program uses them) to be installed; otherwise the link fails. It only applies to `main` packages.\n\nOn Windows, and when cross-compiling to macOS with the bundled `ld64.lld` linker (which does not support relocatable links), library objects are emitted as indexed archives. When building against a managed target, Ocean invokes its bundled `llvm-ar`; otherwise it expects `llvm-ar` to be available on your `PATH`.",
+        "after": "A variable set with `-X` must be declared as `string` or initialized with a string literal; anything else is an error. Its original initializer is skipped, so any call in it never runs.\n\nLibraries given with `-l` and `-L` are added to the final link after the `link` inputs of the program's modules. They are for one build; to make a package always link a library, name it with `link` in the module's `ocean.mod`. A library object built from a non-`main` package can be linked into a C program, alongside other Ocean libraries; the C interop section describes how.\n\nStatic linking needs static versions of the system libraries (and of libffi or libcurl if your program uses them) to be installed; otherwise the link fails. It only applies to `main` packages.\n\nOn Windows, and when cross-compiling to macOS with the bundled `ld64.lld` linker (which does not support relocatable links), library objects are emitted as indexed archives. When building against a managed target, Ocean invokes its bundled `llvm-ar`; otherwise it expects `llvm-ar` to be available on your `PATH`.",
         "table": {
           "headers": [
             "Option",
@@ -1767,9 +2631,42 @@ export const docs: Doc[] = [
             [
               "`-ldflags \"-X importpath.name=value\"`",
               "Replace a package-level string variable's initializer with `value`"
+            ],
+            [
+              "`-ldflags \"-lname -Ldir\"`",
+              "Link the C library `name`, searching `dir` for libraries (also `-l name`, `-L dir`; also accepted by `run`)"
+            ],
+            [
+              "`--header out.h`, `-h out.h`",
+              "Also write a C header declaring the program's `extern func`s and the structs they pass"
             ]
           ]
-        }
+        },
+        "links": [
+          {
+            "label": "Linking C libraries",
+            "href": "/docs/c-interop/linking/"
+          },
+          {
+            "label": "Calling Ocean from C",
+            "href": "/docs/c-interop/calling-ocean/"
+          }
+        ]
+      },
+      {
+        "id": "cgen",
+        "title": "ocean cgen",
+        "text": "`ocean cgen` reads C headers and writes an Ocean package that declares the library's types, constants, variables, and functions, so you can call a C library without writing its declarations by hand. Name the headers as files or as system headers, choose the package name with `-p`, and the output file with `-o`. With `--targets`, it generates one package for several platforms, putting the declarations that differ in target blocks.",
+        "code": "ocean cgen -p zlib -o zlib/zlib.oc zlib.h\nocean cgen --targets installed -p sdl -o sdl/sdl.oc SDL2/SDL.h",
+        "note": "",
+        "lang": "Terminal",
+        "after": "The output is meant to be checked in and regenerated when the library changes. The cgen page describes every option, what is translated and how, and how to provide C headers for other targets.",
+        "links": [
+          {
+            "label": "Generating bindings with ocean cgen",
+            "href": "/docs/c-interop/cgen/"
+          }
+        ]
       },
       {
         "id": "fix",
@@ -1828,7 +2725,7 @@ export const docs: Doc[] = [
             ],
             [
               "`OCEAN_SYSROOT`",
-              "Path to a native target sysroot providing headers and libraries"
+              "Path to a native target sysroot providing headers and libraries (also the C headers `ocean cgen` reads)"
             ],
             [
               "`OCEAN_TARGET_DIR`",
@@ -1852,7 +2749,7 @@ export const docs: Doc[] = [
       {
         "id": "toolchain",
         "title": "What the compiler needs",
-        "text": "Ocean lowers your code to textual LLVM IR and delegates compilation and linking to Clang. When building for your own machine, Clang just needs to be discoverable on `PATH`—or you can point `OCEAN_CLANG` straight at the binary you want to use. Extra libraries are only pulled in when your code requires them: libffi handles C variadic calls with runtime arguments, libcurl powers native `net/http`, and the threading runtime is linked automatically whenever a program uses threads.",
+        "text": "Ocean lowers your code to textual LLVM IR and delegates compilation and linking to Clang. When building for your own machine, Clang just needs to be discoverable on `PATH`—or you can point `OCEAN_CLANG` straight at the binary you want to use. Extra libraries are only pulled in when your code requires them: libffi handles C variadic calls with runtime arguments, libcurl powers native `net/http`, and the threading runtime is linked automatically whenever a program uses threads. Building a library object that can share a C program with other Ocean libraries uses `llvm-link` and `opt` from the same LLVM installation, when they are available. `ocean cgen` uses Clang to read C headers.",
         "code": "",
         "note": ""
       },
@@ -1991,10 +2888,16 @@ export const docs: Doc[] = [
         "id": "mod-file",
         "title": "The ocean.mod file",
         "text": "A module is a directory tree with an `ocean.mod` file at its root. Run `ocean mod init NAME` to create one; without a name, the current directory's name is used, and an existing file is never overwritten. By convention, the name is the address where the module's repository lives, such as `github.com/you/project`.",
-        "code": "module github.com/example/application\n\nocean 0.1\n\nrequire (\n    github.com/example/collections v1.2.3\n)\n\nreplace github.com/example/collections => ../collections",
+        "code": "module github.com/example/application\n\nocean 0.1\n\nrequire (\n    github.com/example/collections v1.2.3\n)\n\nreplace github.com/example/collections => ../collections\n\nlink sqlite3",
         "note": "",
         "lang": "ocean.mod",
-        "after": "`module` names the module. `ocean` records the language version. `require` lists dependencies and the version of each, which is a Git tag or branch name. `replace` substitutes a different source for a dependency: a local directory (which must contain its own `ocean.mod`) or another module and version. Only the root module's `replace` directives take effect, and they apply to every module in the build, including dependencies of dependencies. A dependency's own `replace` lines are ignored. `require` and `replace` can be written on one line or as parenthesized blocks. Paths may be quoted, and `//` starts a comment. A `go <version>` directive is an error."
+        "after": "`module` names the module. `ocean` records the language version. `require` lists dependencies and the version of each, which is a Git tag or branch name. `replace` substitutes a different source for a dependency: a local directory (which must contain its own `ocean.mod`) or another module and version. Only the root module's `replace` directives take effect, and they apply to every module in the build, including dependencies of dependencies. A dependency's own `replace` lines are ignored. `link` adds C libraries (`link sqlite3` links `-lsqlite3`) or object files inside the module to every program that uses one of the module's packages; the C interop section describes it. `require`, `replace`, and `link` can be written on one line or as parenthesized blocks. Paths may be quoted, and `//` starts a comment. A `go <version>` directive is an error.",
+        "links": [
+          {
+            "label": "Linking C libraries",
+            "href": "/docs/c-interop/linking/"
+          }
+        ]
       },
       {
         "id": "external",
@@ -2023,9 +2926,15 @@ export const docs: Doc[] = [
       {
         "id": "target-files",
         "title": "Platform-specific files",
-        "text": "A file whose name ends in `_native.oc` is compiled only for native targets, and one ending in `_wasm.oc` only for WebAssembly. Test files use `_native_test.oc` and `_wasm_test.oc`. All other files are shared. The selection happens before anything else, so the two variants can declare the same functions. For differences between individual operating systems or CPUs, use inline assembly selectors instead.",
+        "text": "A file whose name ends in `_native.oc` is compiled only for native targets, and one ending in `_wasm.oc` only for WebAssembly. Test files use `_native_test.oc` and `_wasm_test.oc`. All other files are shared. The selection happens before anything else, so the two variants can declare the same functions. For differences between individual operating systems or CPUs, use target blocks, which select code within a file by architecture and operating system.",
         "code": "",
-        "note": ""
+        "note": "",
+        "links": [
+          {
+            "label": "Target blocks",
+            "href": "/docs/language/packages-and-imports/#section-target-blocks"
+          }
+        ]
       }
     ]
   },
@@ -2300,7 +3209,7 @@ export const docs: Doc[] = [
       {
         "id": "host",
         "title": "What the host provides",
-        "text": "The module exports `main`, and every `extern func` under its own name. Functions it cannot resolve itself, such as memory allocation and other runtime support, are imported from the `env` module, and the JavaScript host must supply them. No JavaScript adapter is included. Ocean's integers remain 64-bit, while pointers are 32-bit.",
+        "text": "The module exports `main`, and every `extern func` under its own name. Functions it cannot resolve itself, such as memory allocation and other runtime support, are imported from the `env` module, and the JavaScript host must supply them. No JavaScript adapter is included. Ocean's integers remain 64-bit, while pointers are 32-bit, and C's `long` is 32-bit.\n\nWhich helpers a module imports depends on the code it contains, so check `WebAssembly.Module.imports` for your compiled module: a missing import stops instantiation even if the code that needs it never runs. Code that formats floats with `io` (including printing them and `io.FormatFloat`) imports the 128-bit shift helpers `env.__ashlti3` and `env.__lshrti3`. Each takes `(resultPointer: i32, low: i64, high: i64, shift: i32)`, returns nothing, and stores the 128-bit result at `resultPointer` as two little-endian 64-bit halves; in JavaScript the `i64` arguments are BigInts. `f128` arithmetic can likewise need the C toolchain's soft-float routines, such as `__addtf3`. The standard library's `net/http/tests/wasm.py` contains working implementations of these helpers.",
         "code": "",
         "note": ""
       },
@@ -2325,7 +3234,7 @@ export const docs: Doc[] = [
         "text": "`io.Print` writes its arguments to standard output, and `io.Println` does the same and adds a newline. They accept any number of values of any type. A space is inserted between two neighboring arguments only when neither is a string, so `io.Println(1, 2)` prints `1 2`, while `io.Println(\"x=\", 1)` prints `x=1`. Include spaces in your strings where you want them.",
         "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    io.Println(1, 2, 3);\n    io.Println(\"total: \", 42);\n    io.Println(\"pi is about \", 3.14159);\n}",
         "note": "",
-        "after": "Floats print with two decimal places by default. Use `io.FormatFloat(x)` for the full precision needed to read the value back exactly. Integers of any width (`varint(n)` and `varuint(n)`) print as exact decimal numbers, even past 64 bits. Structs print as `{x: 1, y: 2}`, arrays as `[1 2 3]`, and enums as `Shape.Circle(1.50)`. Byte arrays (`[]i8`) print as numbers; cast them to `string` to print text. Maps cannot be printed directly yet."
+        "after": "Floats of every width (`f16`, `bf16`, `f32`, `float`, `f80`, and `f128`) print with two decimal places by default. Use `io.FormatFloat(x)`, or the matching function for another float type, for the full precision needed to read the value back exactly. Complex numbers print as `(1.50-2.00i)`. Integers of any width (`varint(n)` and `varuint(n)`) print as exact decimal numbers, even past 64 bits. Structs print as `{x: 1, y: 2}`, arrays as `[1 2 3]`, and enums as `Shape.Circle(1.50)`. Byte arrays (`[]i8`) print as numbers; cast them to `string` to print text. Maps cannot be printed directly yet."
       },
       {
         "id": "formatting",
@@ -2391,6 +3300,60 @@ export const docs: Doc[] = [
         "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    count := io.ParseInt(\"42\").unwrap();\n    ratio := io.ParseFloat(\"1.25e-2\").unwrapOrElse(0.0);\n    io.Println(count, \" \", ratio);\n    io.Println(io.ParseInt(\"12 apples\").error());\n}",
         "note": "",
         "after": "Number parsing and formatting are written in Ocean and don't depend on the C library or the system locale."
+      },
+      {
+        "id": "float-text",
+        "title": "Exact text for every float type",
+        "text": "`io.FormatFloat(x)` returns a `float` as text with enough significant digits to read back as exactly the same value, and `io.ParseFloat` reads it back. Each other float type has its own pair, with the same text format. A parse function rounds once, directly to the nearest value of its type (ties to even), so `io.ParseFloat16(\"0.1\")` is the `f16` closest to 0.1, not the `float` 0.1 narrowed. A finite number that rounds past the type's largest value is an error.",
+        "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    tenth := io.ParseFloat32(\"0.1\").unwrap();\n    largest := io.ParseFloat16(\"65504\").unwrap();\n    tooBig := io.ParseFloat16(\"70000\").hasError();     // past f16's range\n    io.Println(io.FormatFloat32(tenth), \" \", largest, \" \", tooBig);\n\n    third: f128 = 1;\n    third /= 3;\n    io.Println(io.FormatFloat128(third));\n}",
+        "note": "",
+        "after": "Infinities format as `inf` and `-inf`. Every NaN formats as `nan`, so a NaN's payload bits don't survive a round trip. `FormatFloat80` and `ParseFloat80` exist only when building for x86-64, so call them from a `target x86_64` block in code that also builds for other targets.",
+        "table": {
+          "headers": [
+            "Type",
+            "Format",
+            "Parse",
+            "Digits"
+          ],
+          "rows": [
+            [
+              "`float`",
+              "`FormatFloat(x)`",
+              "`ParseFloat(text)`",
+              "up to 17"
+            ],
+            [
+              "`f32`",
+              "`FormatFloat32(x)`",
+              "`ParseFloat32(text)`",
+              "up to 9"
+            ],
+            [
+              "`f16`",
+              "`FormatFloat16(x)`",
+              "`ParseFloat16(text)`",
+              "up to 5"
+            ],
+            [
+              "`bf16`",
+              "`FormatBFloat16(x)`",
+              "`ParseBFloat16(text)`",
+              "up to 4"
+            ],
+            [
+              "`f128`",
+              "`FormatFloat128(x)`",
+              "`ParseFloat128(text)`",
+              "up to 36"
+            ],
+            [
+              "`f80` (x86-64 only)",
+              "`FormatFloat80(x)`",
+              "`ParseFloat80(text)`",
+              "up to 21"
+            ]
+          ]
+        }
       }
     ]
   },
@@ -2403,7 +3366,7 @@ export const docs: Doc[] = [
       {
         "id": "args-exit",
         "title": "Arguments and exit",
-        "text": "`os.Args()` returns the command-line arguments as an array of strings. The first element is the path of the program itself, so the arguments you typed start at index 1. `os.Exit(code)` ends the whole process immediately with the given status. It does not run deferred calls, so prefer returning from `main` when you can.",
+        "text": "`os.Args()` returns the command-line arguments as an array of strings. The first element is the path of the program itself, so the arguments you typed start at index 1. In an Ocean library called from C, `os.Args()` returns the host program's command line (it is empty on WebAssembly). `os.Exit(code)` ends the whole process immediately with the given status. It does not run deferred calls, so prefer returning from `main` when you can.",
         "code": "",
         "note": ""
       },
@@ -2570,10 +3533,18 @@ export const docs: Doc[] = [
       {
         "id": "file-info",
         "title": "File information",
-        "text": "`os.Stat(path)` returns a `Result<os.FileInfo>` describing a file, following symbolic links; `os.Lstat(path)` describes a link itself. A `FileInfo` has the fields `Name` (the last path element), `Size` in bytes, `ModTime` (nanoseconds since 1970, like `time.Now()`), and `Mode`, the file's type and permission bits. The methods `IsDir()`, `IsRegular()`, `IsSymlink()`, and `Perm()` decode `Mode`; the constants `os.ModeDir`, `os.ModeRegular`, `os.ModeSymlink`, `os.ModeType`, and `os.ModePerm` are there if you need the bits.",
+        "text": "`os.Stat(path)` returns a `Result<os.FileInfo>` describing a file, following symbolic links; `os.Lstat(path)` describes a link itself. A `FileInfo` has the fields `Name` (the last path element), `Size` in bytes, `ModTime` (nanoseconds since 1970, like `time.Now()`), and `Mode`, the file's type and permission bits. The methods `IsDir()`, `IsRegular()`, `IsSymlink()`, and `Perm()` decode `Mode`; the `const` globals `os.ModeDir`, `os.ModeRegular`, `os.ModeSymlink`, `os.ModeType`, and `os.ModePerm` are there if you need the bits.",
         "code": "package main;\n\nimport \"io\";\nimport \"os\";\n\nfunc main() {\n    os.WriteFile(\"notes.txt\", \"hello\").unwrap();\n    info := os.Stat(\"notes.txt\").unwrap();\n    io.Println(info.Name, \" \", info.Size, \" \", info.IsRegular(), \" \", info.IsDir());\n    os.Remove(\"notes.txt\").unwrap();\n}",
         "note": "",
         "after": "On Windows, `ModTime` has whole-second precision, and permissions only record whether a file is read-only."
+      },
+      {
+        "id": "same-file",
+        "title": "Telling whether two paths are one file",
+        "text": "Two different paths can name the same file: `notes.txt` and `./notes.txt`, a path through a symbolic link, or a hard link. Comparing the strings can't detect that, but `os.SameFile(a, b)` can. It takes two `FileInfo`s from `Stat` or `Lstat` and reports whether they describe the same file on disk, by comparing the device and inode on Linux and macOS, or the volume serial number and file index on Windows.",
+        "code": "package main;\n\nimport \"io\";\nimport \"os\";\n\nfunc main() {\n    os.WriteFile(\"notes.txt\", \"hello\").unwrap();\n    os.WriteFile(\"copy.txt\", \"hello\").unwrap();\n    notes := os.Stat(\"notes.txt\").unwrap();\n    same := os.SameFile(notes, os.Stat(\"./notes.txt\").unwrap());\n    copy := os.SameFile(notes, os.Stat(\"copy.txt\").unwrap());\n    io.Println(same, \" \", copy);       // equal contents are not the same file\n    os.Remove(\"notes.txt\").unwrap();\n    os.Remove(\"copy.txt\").unwrap();\n}",
+        "note": "",
+        "after": "`os.Stat` follows a symbolic link, so its `FileInfo` is the same file as the link's target, while `os.Lstat` of the link describes the link itself, which is a different file. A zero `FileInfo`, and every `FileInfo` on WebAssembly, has no identity, so `SameFile` returns `false` for it."
       },
       {
         "id": "environment",
@@ -2777,7 +3748,7 @@ export const docs: Doc[] = [
       {
         "id": "marshal",
         "title": "Encoding",
-        "text": "`json.Marshal(value)` returns the JSON text for a value as a `Result<string>`. It handles `null`, booleans, strings, integers, finite floats, structs, `map[string]any`, `mixed []any`, and dynamic arrays of strings, integers, floats, and booleans. Exported struct fields (those whose names start with an upper-case letter) are written with their exact names, in declaration order; private fields are left out. Object keys from maps come out sorted. Types it can't encode produce an error.",
+        "text": "`json.Marshal(value)` returns the JSON text for a value as a `Result<string>`. It handles `null`, booleans, strings, integers, finite floats of every width, structs, `map[string]any`, `mixed []any`, and dynamic arrays of strings, integers, floats, and booleans. Exported struct fields (those whose names start with an upper-case letter) are written with their exact names, in declaration order; private fields are left out. Object keys from maps come out sorted. Types it can't encode produce an error.\n\nEach float is written with enough digits to read back as the same value of its own type, so an `f128` field keeps all of its precision, and an `f16` writes the exact value it holds (`0.1` stored in an `f16` is `0.0999755859375`). JSON has no complex numbers, so marshaling a built-in complex value is an error.",
         "code": "package main;\n\nimport \"io\";\nimport \"encoding/json\";\n\nstruct Person {\n    Name string;\n    Age int;\n    Tags []string;\n}\n\nfunc main() {\n    io.Println(json.Marshal(Person{\"Ada\", 36, []string{\"math\"}}).unwrap());\n}",
         "note": ""
       },
@@ -2791,7 +3762,7 @@ export const docs: Doc[] = [
       {
         "id": "number",
         "title": "json.Number",
-        "text": "A `json.Number` keeps the number's original text in its `Text` field, so large integers and exact decimal spellings aren't lost. Convert it with `Int64()` or `Float64()`, which return a `Result` and fail if the value doesn't fit.",
+        "text": "A `json.Number` keeps the number's original text in its `Text` field, so large integers and exact decimal spellings aren't lost. Convert it with `Int64()`, `Float64()`, `Float32()`, or `Float128()`, which return a `Result` and fail if the value doesn't fit the type. Each float conversion rounds the text once, straight to its type, so `Float128()` keeps digits that `Float64()` would lose.",
         "code": "",
         "note": ""
       },
@@ -3088,7 +4059,7 @@ export const docs: Doc[] = [
     "slug": "library/math",
     "group": "Standard library",
     "title": "math",
-    "description": "Trigonometry, powers, logarithms, rounding, and floating-point helpers for float values.",
+    "description": "Trigonometry, powers, logarithms, rounding, clamping, and floating-point helpers for float values, and the raw bits of every float type.",
     "sections": [
       {
         "id": "overview",
@@ -3104,7 +4075,7 @@ export const docs: Doc[] = [
           "rows": [
             [
               "Constants",
-              "`Pi`, `E`, `Ln2`, `Sqrt2`"
+              "`Pi`, `E`, `Ln2`, `Sqrt2` (`const float`)"
             ],
             [
               "Trigonometry",
@@ -3120,11 +4091,76 @@ export const docs: Doc[] = [
             ],
             [
               "Arithmetic",
-              "`Abs`, `Copysign(x, y)`, `Min`, `Max`, `Mod(x, y)`"
+              "`Abs`, `Copysign(magnitude, sign)`, `Min`, `Max`, `Mod(x, y)`"
+            ],
+            [
+              "Limiting",
+              "`Clamp(x, min, max)`, `ClampInt(x, min, max)` (for `int`)"
             ],
             [
               "IEEE values",
-              "`NaN()`, `Inf(sign)`, `IsNaN(x)`, `IsInf(x, sign)`, `Signbit(x)`, `Float64bits(x)`, `Float64frombits(bits)`"
+              "`NaN()`, `Inf(sign)`, `IsNaN(x)`, `IsInf(x, sign)`, `IsFinite(x)`, `Signbit(x)`"
+            ]
+          ]
+        }
+      },
+      {
+        "id": "clamp",
+        "title": "Clamping and checking values",
+        "text": "`math.Clamp(x, min, max)` limits a `float` to the range from `min` to `max`, and `math.ClampInt` does the same for an `int`. `math.IsFinite(x)` is true for every number except NaN and the two infinities, which makes it a one-call check before using a value that came from a division or from user input.",
+        "code": "package main;\n\nimport \"io\";\nimport \"math\";\n\nfunc main() {\n    volume := math.Clamp(1.25, 0.0, 1.0);\n    index := math.ClampInt(-3, 0, 9);\n    io.Println(volume, \" \", index, \" \", math.IsFinite(2.5), \" \", math.IsFinite(1.0 / 0.0));\n}",
+        "note": "",
+        "after": "If `x` is NaN, `Clamp` returns it unchanged, since NaN compares false with everything."
+      },
+      {
+        "id": "bits",
+        "title": "Raw bits of every float type",
+        "text": "Each float type has a pair of functions that convert a value to the integer holding its IEEE bit pattern and back. They are useful for hashing, serialization, and inspecting signs and exponents directly.",
+        "code": "package main;\n\nimport \"io\";\nimport \"math\";\n\nfunc main() {\n    io.Println(math.Float32bits(1.0), \" \", math.Float16bits(1.0), \" \", math.BFloat16bits(1.0));\n}",
+        "note": "",
+        "table": {
+          "headers": [
+            "Type",
+            "To bits",
+            "From bits",
+            "Bits type"
+          ],
+          "rows": [
+            [
+              "`float`",
+              "`Float64bits(x)`",
+              "`Float64frombits(bits)`",
+              "`uint`"
+            ],
+            [
+              "`f32`",
+              "`Float32bits(x)`",
+              "`Float32frombits(bits)`",
+              "`u32`"
+            ],
+            [
+              "`f16`",
+              "`Float16bits(x)`",
+              "`Float16frombits(bits)`",
+              "`u16`"
+            ],
+            [
+              "`bf16`",
+              "`BFloat16bits(x)`",
+              "`BFloat16frombits(bits)`",
+              "`u16`"
+            ],
+            [
+              "`f128`",
+              "`Float128bits(x)`",
+              "`Float128frombits(bits)`",
+              "`varuint(128)`"
+            ],
+            [
+              "`f80` (x86-64 only)",
+              "`Float80bits(x)`",
+              "`Float80frombits(bits)`",
+              "`varuint(80)`"
             ]
           ]
         }
@@ -3132,7 +4168,65 @@ export const docs: Doc[] = [
       {
         "id": "details",
         "title": "Special values and accuracy",
-        "text": "Invalid inputs return NaN, and overflow returns infinity, rather than panicking. `Log(0)` is negative infinity. `Inf(sign)` gives negative infinity for a negative sign and positive infinity otherwise; `IsInf(x, 0)` accepts either. `Float64bits` and `Float64frombits` convert between a float and its raw bits as a `uint`.\n\nThe results are close approximations, not always correctly rounded. Trigonometric functions lose accuracy for very large angles, so keep angles within a few turns of zero.",
+        "text": "Invalid inputs return NaN, and overflow returns infinity, rather than panicking. `Log(0)` is negative infinity. `Inf(sign)` gives negative infinity for a negative sign and positive infinity otherwise; `IsInf(x, 0)` accepts either. `Min` and `Max` return NaN if either argument is NaN, and treat `-0` as smaller than `+0`. `Copysign(magnitude, sign)` returns `magnitude` with the sign of `sign`.\n\nThe functions other than the bit conversions work on `float`. Convert other float types with `->`, and use `math/cmplx` for complex numbers.\n\nThe results are close approximations, not always correctly rounded. Trigonometric functions lose accuracy for very large angles, so keep angles within a few turns of zero.",
+        "code": "",
+        "note": "",
+        "links": [
+          {
+            "label": "math/cmplx",
+            "href": "/docs/library/math/cmplx/"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "library/math/cmplx",
+    "group": "Standard library",
+    "title": "math/cmplx",
+    "description": "Absolute values, phases, square roots, exponentials, logarithms, powers, and trigonometry for complex128 numbers.",
+    "sections": [
+      {
+        "id": "overview",
+        "title": "Overview",
+        "text": "The `math/cmplx` package provides mathematical functions for `complex128` values, the language's built-in complex numbers with `float` parts. Like `math`, it is written in Ocean and doesn't call the C library. Building, splitting, and doing arithmetic on complex numbers is part of the language itself: `complex(re, im)`, `real(z)`, `imag(z)`, and the usual operators.",
+        "code": "package main;\n\nimport \"io\";\nimport \"math\";\nimport \"math/cmplx\";\n\nfunc main() {\n    io.Println(cmplx.Abs(complex(3.0, 4.0)), \" \", cmplx.Sqrt(complex(-4.0, 0.0)));\n    r, theta := cmplx.Polar(complex(0.0, 2.0));\n    io.Println(r, \" \", theta);\n    io.Println(cmplx.Exp(complex(0.0, math.Pi)));     // Euler: e^(iπ) = -1\n}",
+        "note": "",
+        "table": {
+          "headers": [
+            "Group",
+            "Functions"
+          ],
+          "rows": [
+            [
+              "Parts and forms",
+              "`Abs(z)`, `Phase(z)`, `Polar(z)` (returns `r, theta`), `Rect(r, theta)`, `Conj(z)`"
+            ],
+            [
+              "Special values",
+              "`Inf()`, `NaN()`, `IsInf(z)`, `IsNaN(z)`"
+            ],
+            [
+              "Powers and logarithms",
+              "`Exp`, `Log` (natural), `Log10`, `Sqrt`, `Pow(x, y)`"
+            ],
+            [
+              "Trigonometry",
+              "`Sin`, `Cos`, `Tan`"
+            ]
+          ]
+        },
+        "links": [
+          {
+            "label": "Complex numbers in the language",
+            "href": "/docs/language/variables/#section-complex"
+          }
+        ]
+      },
+      {
+        "id": "branches",
+        "title": "Branch cuts and special values",
+        "text": "The functions return principal values, and angles are in radians, with `Phase` in the range from -π to π. `Log`, `Sqrt`, and `Pow` have their branch cut along the negative real axis, and the sign of a zero imaginary part picks the side: `Sqrt(complex(-4.0, 0.0))` is `(0+2i)`, while `Sqrt(complex(-4.0, -0.0))` is `(0-2i)`.\n\n`IsInf` is true when either part is infinite, and `IsNaN` when either part is NaN and neither is infinite, so a value with one infinite part counts as infinite. `Inf()` is `complex(+Inf, +Inf)`. `Pow(0, y)` is 1 when `y` is 0, 0 when `real(y) > 0`, and `Inf()` otherwise. `Abs` doesn't overflow when the parts are large. The functions are as accurate as the `math` functions they are built on.\n\nFor other complex types, convert with `->`: `cmplx.Sqrt(z -> complex128)`.",
         "code": "",
         "note": ""
       }
@@ -3147,7 +4241,7 @@ export const docs: Doc[] = [
       {
         "id": "durations",
         "title": "Durations",
-        "text": "Durations in Ocean are `int` values counting nanoseconds. The package exports units to make them readable: `time.Nanosecond`, `time.Microsecond`, `time.Millisecond`, and `time.Second`. Multiply to build a duration, such as `250 * time.Millisecond`.",
+        "text": "Durations in Ocean are `int` values counting nanoseconds. The package exports units to make them readable: `time.Nanosecond`, `time.Microsecond`, `time.Millisecond`, and `time.Second`, which are `const int` globals. Multiply to build a duration, such as `250 * time.Millisecond`.",
         "code": "",
         "note": ""
       },
@@ -3416,7 +4510,7 @@ export const docs: Doc[] = [
         "text": "The `unicode` package answers questions about a single character, given as its code point in an `int`. A character literal such as `'é'` is already a code point. The tables follow Unicode 16.0.",
         "code": "",
         "note": "",
-        "after": "`unicode.ToUpper(c)` and `unicode.ToLower(c)` change the case of one character, using one-to-one mappings: a character such as `ß`, whose upper-case form is two letters, is returned unchanged. `unicode.MaxRune` is the largest code point, U+10FFFF, and `unicode.ReplacementChar` is U+FFFD.",
+        "after": "`unicode.ToUpper(c)` and `unicode.ToLower(c)` change the case of one character, using one-to-one mappings: a character such as `ß`, whose upper-case form is two letters, is returned unchanged. The `const` globals `unicode.MaxRune` and `unicode.ReplacementChar` hold the largest code point, U+10FFFF, and U+FFFD.",
         "table": {
           "headers": [
             "Function",
@@ -3547,7 +4641,7 @@ export const docs: Doc[] = [
         "text": "Normally, pressing Ctrl+C (`SIGINT`) or a termination request (`SIGTERM` or `SIGHUP`) ends a program immediately. After `signal.Block()`, those signals are held back instead, and the program collects them when it is ready: `signal.Pending()` returns the number of one that has arrived, or 0, and `signal.Wait(nanoseconds)` waits up to that long for one.",
         "code": "package main;\n\nimport \"io\";\nimport \"os/signal\";\nimport \"time\";\n\nfunc main() {\n    signal.Block().unwrap();\n    io.Println(\"working; press Ctrl+C to stop\");\n    for (signal.Pending() == 0) {\n        time.Sleep(100 * time.Millisecond); // one step of work\n    }\n    io.Println(\"saving and exiting\");\n}",
         "note": "",
-        "after": "`signal.Interrupt`, `signal.Terminate`, and `signal.Hangup` hold the three signal numbers, and `signal.Name(number)` returns names such as `SIGINT`. `signal.Unblock()` restores normal delivery; a signal still waiting then takes effect."
+        "after": "The `const` globals `signal.Interrupt`, `signal.Terminate`, and `signal.Hangup` hold the three signal numbers, and `signal.Name(number)` returns names such as `SIGINT`. `signal.Unblock()` restores normal delivery; a signal still waiting then takes effect."
       },
       {
         "id": "threads",
@@ -3760,4 +4854,4 @@ export const docs: Doc[] = [
     ]
   }
 ];
-export const groups = ["Start here", "Language guide", "Tutorials", "Tooling", "Standard library", "Contribute"];
+export const groups = ["Start here", "Language guide", "C interop", "Tutorials", "Tooling", "Standard library", "Contribute"];

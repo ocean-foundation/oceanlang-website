@@ -27,7 +27,7 @@ import pathlib
 import re
 import sys
 
-GROUPS = ["Start here", "Language guide", "Tutorials", "Tooling", "Standard library", "Contribute"]
+GROUPS = ["Start here", "Language guide", "C interop", "Tutorials", "Tooling", "Standard library", "Contribute"]
 
 
 def parse(text, origin):

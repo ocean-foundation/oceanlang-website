@@ -448,6 +448,42 @@ Use `p + n`, `n + p`, or `p - n` to move a pointer by `n` elements of its pointe
 
 `ip: *int = 5;` and `ip := 5->(*int);` both initialize a pointer to address `0x5`. Use an explicit cast for integer addresses in reassignments and function arguments, as in `ip = 5->(*int)` or `f(5->(*int))`. Only dereference an address when it points to a live value of the right type.
 
+--- read-only | Read-only pointers
+`*const T` is a pointer through which the value can be read but not changed. Assigning through it, incrementing through it, calling a pointer-receiver method, or freeing it are compile errors, while reading, copying the value out, calling value-receiver methods, and pointer arithmetic all work. A `*T` converts to `*const T` automatically, so a function that takes `*const T` accepts any pointer and promises not to change what it points at.
+```code
+// check: run
+// expect: 5 5
+// expect: 6
+package main;
+
+import "io";
+
+struct Account { balance int; }
+
+func (a Account) report() int { return a.balance; }
+
+func show(account *const Account) {
+    io.Println(account.balance, " ", account.report());
+}
+
+func sum(values buffer<const int>, count int) int {
+    total := 0;
+    for (i := 0; i < count; i++) total += values[i];
+    return total;
+}
+
+func main() {
+    savings := Account{5};
+    show(&savings);
+    items := []int{1, 2, 3};
+    io.Println(sum(items.data, len(items)));
+}
+```
+@after
+`buffer<const T>` is the read-only form of an unsized buffer, and any buffer (sized or not) of `T` converts to it. Together they are C's `const T *`. Any pointer converts to `*const void`.
+
+The value is read-only through the pointer, not immutable: other code holding a `*T` can still change it, and reads see the current value. Going from `*const T` back to `*T` takes an explicit cast, `p -> (*T)`, which deliberately drops the protection. Read-only is also shallow: if the value holds a pointer field, what that field points at can still be changed. The address of a `const` global is a `*const T`, and the `.data` of a const array or string is a `buffer<const T>`. `*const T` is a type of its own, so a boxed `*const T` asserts as `*const T`, not as `*T`.
+
 --- new-free | new and free
 `new(T)` allocates a value of type `T` on the heap, sets it to `zero(T)`, and returns a `*T`. The memory stays allocated until you release it with `free(pointer)`. Ocean never frees it for you, because a pointer doesn't own its target: forgetting to call `free` leaks the memory. `free` releases the value and anything it owns, such as strings and arrays inside a struct, but it does not follow pointer fields. Calling `free(&local)` or `free(&global)` is a compile-time error. `free(p)` leaves the pointer value unchanged and invalidates all aliases to that allocation; the compiler does not track freed raw pointers, so accessing a released allocation or freeing it twice is undefined behavior.
 ```code
@@ -496,6 +532,7 @@ Type | Meaning
 `buffer<T, 4>` | Four elements of `T`, stored inline, with a length known at compile time
 `buffer<T, n>` | A runtime-sized, block-scoped buffer on the stack; its elements start uninitialized
 `buffer<T>` | A non-nullable raw pointer to elements of `T`, with no length and no ownership (`zero(buffer<T>)` is `0x0`; use `Optional<buffer<T>>` if nullable)
+`buffer<const T>` | The same, but the elements cannot be changed through it
 @after
 Indexing a buffer is never checked, so going out of range corrupts memory instead of stopping the program. A buffer's length is not passed along with it: a function that receives a buffer needs a separate count. Every array has a `.data` field that gives a raw buffer view of its elements.
 
@@ -526,154 +563,6 @@ func main() {
 For moving raw memory, the standard `mem` package provides `mem.Copy(source, destination, byteCount)`, which handles overlapping regions correctly. It copies bytes only; use ordinary assignment for values that own strings or arrays.
 @links
 The mem package -> /docs/library/mem/
-
-=== language/c-interop
-group: Language guide
-title: C interop
-desc: Call functions from C libraries with extern declarations, export Ocean functions to C with extern func, and pass data across the boundary safely.
-
---- extern | Declaring C functions
-An `extern` declaration describes a function provided by a C library or the C runtime. It uses C's order: the result type, the name, and the parameters with their types first and optional names after. Use Ocean's type names, `void` for "no result", and `()` or `(void)` for no parameters. The linker resolves the function when the program is built.
-
-Call an extern function with the `extern.` prefix. Extern declarations belong to a single file: every file that calls a C function needs its own declaration, and they are never exported to other packages.
-```code
-// check: run
-// expect: Hello from C
-package main;
-
-extern i32 puts(buffer<i8> text);
-
-func main() {
-    extern.puts("Hello from C\0".data);
-}
-```
-
---- types | Matching C types
-You are responsible for matching the C function's real signature, because the compiler cannot see the C header. Ocean's `int` is 64 bits, while C's `int` is usually 32, so use `i32` for C `int`. On 64-bit platforms Ocean's `int` matches `size_t`. Pointer parameters use Ocean pointer types, and `void *` is written `*void`.
-@table
-C type | Ocean type
-`int`, `unsigned int` | `i32`, `u32`
-`long long`, `size_t` | `int`, `uint` (on 64-bit platforms)
-`double`, `float` | `float`, `f32`
-`char *` | `buffer<i8>`
-`void *` | `*void`
-`T *` | `*T`
-
---- strings | Passing strings and arrays
-Ocean strings and arrays are not C pointers: they carry a header. Pass their `.data` field, which is a raw pointer to their bytes or elements. C strings also need a terminating zero byte, which Ocean strings do not have, so add one: `"text\0".data`, or `(text + "\0").data` for a variable.
-
-A string's `.data` used as an argument is a temporary copy that is valid only during that call, so C code cannot modify the original string. If C needs to keep the pointer or write into the bytes, pass the `.data` of a named `[]i8` array that outlives the call.
-
---- pointers | Pointers and void *
-Any typed pointer converts automatically to `*void`. Converting back requires a cast, written with parentheses because the target type is more than one word: `raw -> (*int)`.
-```code
-// check: run
-// expect: 42
-package main;
-
-import "io";
-
-extern *void malloc(int bytes);
-extern void free(*void memory);
-
-func main() {
-    raw := extern.malloc(sizeof(int));
-    if ((raw -> int) == 0) panic "allocation failed";
-    number := raw -> (*int);
-    *number = 42;
-    io.Println(*number);
-    extern.free(number);
-}
-```
-@after
-Structs can be shared with C through pointers. Passing or returning a struct by value across `extern` is not supported. Ocean function values cannot be used as C callback pointers, and neither can `extern func`s: Ocean code cannot take their address.
-
---- variadic | C variadic functions
-End the parameter list with `...` to declare a variadic C function such as `printf`. Extra arguments are passed with their Ocean types, except that booleans and small integers are widened to C `int` and floats are passed as `double`, following C's rules. An Ocean `...any` parameter can be forwarded straight into a C variadic call.
-```code
-// check: run
-// expect: 7 2.5 ok
-package main;
-
-extern i32 printf(buffer<i8> format, ...);
-
-func main() {
-    extern.printf("%d %.1f %s\n\0".data, 7 -> i32, 2.5, "ok\0".data);
-}
-```
-@after
-Variadic C calls go through libffi, which Ocean links automatically for programs that use them.
-
---- extern-func | Exporting Ocean functions to C
-Ocean names its functions internally (a function `double` in a package becomes a symbol like `ocean.__pkg0_double`) and passes them a hidden first argument, so C cannot call them directly. An `extern func` is an Ocean function compiled under its exact name with the C calling convention: `extern func double(...)` produces a C symbol called `double` that any C code can declare and call.
-
-An `extern func` uses the C calling convention, so Ocean code calls it the same way it calls C: with the `extern.` prefix, even inside its own package (where no `extern` declaration is needed). Calling it by its bare name, or using it as a function value, is an error, so every C-convention call is visible in the source.
-```code
-// check: run
-// expect: 2.50 42 84
-package main;
-
-import "io";
-
-// The behavior lives in an ordinary Ocean function that other packages and tests can use.
-func Behavior(x, y i32) i32 {
-    return x + y;
-}
-
-// Thin wrappers export it to C under these exact names.
-extern func half(arg i32) float {
-    return arg->float / 2;
-}
-
-extern func double(x i32) i32 {
-    return Behavior(x, x);
-}
-
-func main() {
-    io.Println(extern.half(5), extern.double(21), extern.double(extern.double(21)));
-}
-```
-@after
-The idiomatic style is the one above: keep the behavior in a normal Ocean function and make the `extern func` a thin layer that adapts it to C. `extern func`s are never visible to other packages, even when capitalized; another package can only reach one through its C symbol, with a matching `extern` declaration such as `extern i32 double(i32 x);`.
-
---- extern-func-rules | What can cross the boundary
-Only values C understands can cross the boundary. An `extern func` takes and returns C scalars, has at most one result, and cannot be a method, generic, or variadic. Booleans and integers narrower than 32 bits are extended the way C expects.
-@table
-Allowed | Not allowed
-`bool`, `float`, `f32` | `string` (pass a `buffer<i8>` instead)
-`i8` … `int`, `u8` … `uint` (8, 16, 32, or 64 bits) | arrays, maps, structs, enums
-pointers, including `*void` | interfaces and function values
-unsized `buffer<T>` (received as a C pointer) | more than one result
-
---- extern-func-names | Naming extern funcs
-The name of an `extern func` is a global C symbol, so the compiler rejects names that would clash. Those are another `extern func` with the same name, `main` and `init`, names starting with `oc_` or `ocean_` (the Ocean runtime's), names C reserves (starting with `__`, or with `_` and a capital letter), and C functions that the compiler, the runtime, or a standard package you use relies on, such as `exit`, `memcpy`, `malloc`, `free`, `getenv`, and `write`.
-@note
-The compiler cannot see other C code linked into your program. If another object file defines the same symbol, linking fails, but a function of the same name in a shared library (including the C library) is silently replaced for the whole program. Choose distinctive names, for example with a library prefix.
-
---- ocean-library | Calling an Ocean library from C
-Any package that is not `main` builds into a library object with `ocean build -o mathlib.a`. Its `extern func`s are the library's C entry points, and the library initializes its global variables automatically when it is loaded, before the C program's `main` starts. Link the object into a C program like any other.
-```code
-package mathlib;
-
-offset := 100;
-
-func Behavior(x, y i32) i32 {
-    return x + y + offset->i32;
-}
-
-extern func mathlib_add(x, y i32) i32 {
-    return Behavior(x, y);
-}
-```
-@after
-From C, declare the function and link the object: `int mathlib_add(int, int);` followed by `clang main.c mathlib.a -o app`. Calling `mathlib_add(1, 2)` returns `103`, showing that the global was initialized. On WebAssembly, each `extern func` is also exported from the module under its name.
-
-A library called from C has no Ocean `main`, and this has some consequences. Initialization runs from a load-time constructor and `extern func`s don't check it, so a C constructor that calls into the library can run first and see globals that still hold their zero values: call into Ocean from `main` or later. `os.Args()` is empty. Calling `threads.Return()` from an `extern func` running on the C program's main thread ends the whole process. The thread that loads the library is the one the threads runtime treats as the main thread. On ELF platforms (such as Linux), an `extern func` in an executable is only visible to shared objects loaded at run time (for example through `dlsym`) if the executable is linked with `-rdynamic`.
-@note
-Only one Ocean library can currently be linked into a C program: each library contains its own copy of the Ocean runtime, and the copies' symbols clash at link time.
-
---- linking | Linking libraries
-Functions from the C standard library are available automatically. For other libraries, the compiler links what the standard library needs (for example libcurl for `net/http`), but does not yet accept extra linker flags on the command line. If you emit LLVM IR with `--emit-llvm` and link it yourself with Clang, add the libraries your program uses, such as `-lffi`.
 
 === language/inline-assembly
 group: Language guide

@@ -21,7 +21,7 @@ func main() {
 }
 ```
 @after
-Floats print with two decimal places by default. Use `io.FormatFloat(x)` for the full precision needed to read the value back exactly. Integers of any width (`varint(n)` and `varuint(n)`) print as exact decimal numbers, even past 64 bits. Structs print as `{x: 1, y: 2}`, arrays as `[1 2 3]`, and enums as `Shape.Circle(1.50)`. Byte arrays (`[]i8`) print as numbers; cast them to `string` to print text. Maps cannot be printed directly yet.
+Floats of every width (`f16`, `bf16`, `f32`, `float`, `f80`, and `f128`) print with two decimal places by default. Use `io.FormatFloat(x)`, or the matching function for another float type, for the full precision needed to read the value back exactly. Complex numbers print as `(1.50-2.00i)`. Integers of any width (`varint(n)` and `varuint(n)`) print as exact decimal numbers, even past 64 bits. Structs print as `{x: 1, y: 2}`, arrays as `[1 2 3]`, and enums as `Shape.Circle(1.50)`. Byte arrays (`[]i8`) print as numbers; cast them to `string` to print text. Maps cannot be printed directly yet.
 
 --- formatting | Formatting with placeholders
 `io.Printf` and `io.Printfln` take a format string in which each `{}` is replaced by the next argument, printed as `io.Print` would print it. `Printfln` adds a newline. To include a literal `{` before a `}`, escape it with a backslash, written `"\\{}"` in an Ocean string. There are no width or precision specifiers.
@@ -106,13 +106,45 @@ func main() {
 @after
 Number parsing and formatting are written in Ocean and don't depend on the C library or the system locale.
 
+--- float-text | Exact text for every float type
+`io.FormatFloat(x)` returns a `float` as text with enough significant digits to read back as exactly the same value, and `io.ParseFloat` reads it back. Each other float type has its own pair, with the same text format. A parse function rounds once, directly to the nearest value of its type (ties to even), so `io.ParseFloat16("0.1")` is the `f16` closest to 0.1, not the `float` 0.1 narrowed. A finite number that rounds past the type's largest value is an error.
+@table
+Type | Format | Parse | Digits
+`float` | `FormatFloat(x)` | `ParseFloat(text)` | up to 17
+`f32` | `FormatFloat32(x)` | `ParseFloat32(text)` | up to 9
+`f16` | `FormatFloat16(x)` | `ParseFloat16(text)` | up to 5
+`bf16` | `FormatBFloat16(x)` | `ParseBFloat16(text)` | up to 4
+`f128` | `FormatFloat128(x)` | `ParseFloat128(text)` | up to 36
+`f80` (x86-64 only) | `FormatFloat80(x)` | `ParseFloat80(text)` | up to 21
+```code
+// check: run
+// expect: 0.100000001 65504.00 true
+// expect: 0.333333333333333333333333333333333317
+package main;
+
+import "io";
+
+func main() {
+    tenth := io.ParseFloat32("0.1").unwrap();
+    largest := io.ParseFloat16("65504").unwrap();
+    tooBig := io.ParseFloat16("70000").hasError();     // past f16's range
+    io.Println(io.FormatFloat32(tenth), " ", largest, " ", tooBig);
+
+    third: f128 = 1;
+    third /= 3;
+    io.Println(io.FormatFloat128(third));
+}
+```
+@after
+Infinities format as `inf` and `-inf`. Every NaN formats as `nan`, so a NaN's payload bits don't survive a round trip. `FormatFloat80` and `ParseFloat80` exist only when building for x86-64, so call them from a `target x86_64` block in code that also builds for other targets.
+
 === library/os
 group: Standard library
 title: os
 desc: Open, read, and write files, manage directories and paths on disk, read environment variables and command-line arguments, and exit.
 
 --- args-exit | Arguments and exit
-`os.Args()` returns the command-line arguments as an array of strings. The first element is the path of the program itself, so the arguments you typed start at index 1. `os.Exit(code)` ends the whole process immediately with the given status. It does not run deferred calls, so prefer returning from `main` when you can.
+`os.Args()` returns the command-line arguments as an array of strings. The first element is the path of the program itself, so the arguments you typed start at index 1. In an Ocean library called from C, `os.Args()` returns the host program's command line (it is empty on WebAssembly). `os.Exit(code)` ends the whole process immediately with the given status. It does not run deferred calls, so prefer returning from `main` when you can.
 
 --- opening | Opening files
 `os.Open(path, mode)` opens a file and returns a `Result<os.File>`. The mode chooses what you can do with the file. An invalid mode panics. Text and binary modes differ only in what you may do with them: a scanner can only read text-mode files.
@@ -244,7 +276,7 @@ func main() {
 `RemoveAll` doesn't follow symbolic links: it removes a link itself, never what it points to. Combine these with the `path` package to build and take apart paths.
 
 --- file-info | File information
-`os.Stat(path)` returns a `Result<os.FileInfo>` describing a file, following symbolic links; `os.Lstat(path)` describes a link itself. A `FileInfo` has the fields `Name` (the last path element), `Size` in bytes, `ModTime` (nanoseconds since 1970, like `time.Now()`), and `Mode`, the file's type and permission bits. The methods `IsDir()`, `IsRegular()`, `IsSymlink()`, and `Perm()` decode `Mode`; the constants `os.ModeDir`, `os.ModeRegular`, `os.ModeSymlink`, `os.ModeType`, and `os.ModePerm` are there if you need the bits.
+`os.Stat(path)` returns a `Result<os.FileInfo>` describing a file, following symbolic links; `os.Lstat(path)` describes a link itself. A `FileInfo` has the fields `Name` (the last path element), `Size` in bytes, `ModTime` (nanoseconds since 1970, like `time.Now()`), and `Mode`, the file's type and permission bits. The methods `IsDir()`, `IsRegular()`, `IsSymlink()`, and `Perm()` decode `Mode`; the `const` globals `os.ModeDir`, `os.ModeRegular`, `os.ModeSymlink`, `os.ModeType`, and `os.ModePerm` are there if you need the bits.
 ```code
 // check: run
 // expect: notes.txt 5 true false
@@ -262,6 +294,30 @@ func main() {
 ```
 @after
 On Windows, `ModTime` has whole-second precision, and permissions only record whether a file is read-only.
+
+--- same-file | Telling whether two paths are one file
+Two different paths can name the same file: `notes.txt` and `./notes.txt`, a path through a symbolic link, or a hard link. Comparing the strings can't detect that, but `os.SameFile(a, b)` can. It takes two `FileInfo`s from `Stat` or `Lstat` and reports whether they describe the same file on disk, by comparing the device and inode on Linux and macOS, or the volume serial number and file index on Windows.
+```code
+// check: run
+// expect: true false
+package main;
+
+import "io";
+import "os";
+
+func main() {
+    os.WriteFile("notes.txt", "hello").unwrap();
+    os.WriteFile("copy.txt", "hello").unwrap();
+    notes := os.Stat("notes.txt").unwrap();
+    same := os.SameFile(notes, os.Stat("./notes.txt").unwrap());
+    copy := os.SameFile(notes, os.Stat("copy.txt").unwrap());
+    io.Println(same, " ", copy);       // equal contents are not the same file
+    os.Remove("notes.txt").unwrap();
+    os.Remove("copy.txt").unwrap();
+}
+```
+@after
+`os.Stat` follows a symbolic link, so its `FileInfo` is the same file as the link's target, while `os.Lstat` of the link describes the link itself, which is a different file. A zero `FileInfo`, and every `FileInfo` on WebAssembly, has no identity, so `SameFile` returns `false` for it.
 
 --- environment | Environment variables
 `os.Getenv(name)` returns a variable's value, or an empty string if it isn't set. `os.LookupEnv(name)` also reports whether it is set, which tells an unset variable from an empty one. `os.Setenv(name, value)` and `os.Unsetenv(name)` change the environment of this process and of programs it starts later with `os/exec`.
@@ -472,7 +528,9 @@ title: encoding/json
 desc: Encode Ocean values as JSON text, decode JSON into dynamic values, format documents, and read or write streams of them.
 
 --- marshal | Encoding
-`json.Marshal(value)` returns the JSON text for a value as a `Result<string>`. It handles `null`, booleans, strings, integers, finite floats, structs, `map[string]any`, `mixed []any`, and dynamic arrays of strings, integers, floats, and booleans. Exported struct fields (those whose names start with an upper-case letter) are written with their exact names, in declaration order; private fields are left out. Object keys from maps come out sorted. Types it can't encode produce an error.
+`json.Marshal(value)` returns the JSON text for a value as a `Result<string>`. It handles `null`, booleans, strings, integers, finite floats of every width, structs, `map[string]any`, `mixed []any`, and dynamic arrays of strings, integers, floats, and booleans. Exported struct fields (those whose names start with an upper-case letter) are written with their exact names, in declaration order; private fields are left out. Object keys from maps come out sorted. Types it can't encode produce an error.
+
+Each float is written with enough digits to read back as the same value of its own type, so an `f128` field keeps all of its precision, and an `f16` writes the exact value it holds (`0.1` stored in an `f16` is `0.0999755859375`). JSON has no complex numbers, so marshaling a built-in complex value is an error.
 ```code
 // check: run
 // expect: {"Name":"Ada","Age":36,"Tags":["math"]}
@@ -513,7 +571,7 @@ func main() {
 ```
 
 --- number | json.Number
-A `json.Number` keeps the number's original text in its `Text` field, so large integers and exact decimal spellings aren't lost. Convert it with `Int64()` or `Float64()`, which return a `Result` and fail if the value doesn't fit.
+A `json.Number` keeps the number's original text in its `Text` field, so large integers and exact decimal spellings aren't lost. Convert it with `Int64()`, `Float64()`, `Float32()`, or `Float128()`, which return a `Result` and fail if the value doesn't fit the type. Each float conversion rounds the text once, straight to its type, so `Float128()` keeps digits that `Float64()` would lose.
 
 --- valid | Validation and limits
 `json.Valid(text)` reports whether a string is one complete, valid JSON document. Decoding checks UTF-8, escape sequences, and number syntax, and limits nesting to 128 levels. When an object repeats a key, the last value wins.

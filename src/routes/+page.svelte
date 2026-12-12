@@ -80,7 +80,7 @@
 					WebAssembly. Call C libraries directly with <code>extern</code>, and drop into inline
 					assembly when you need a specific instruction.
 				</p>
-				<a class="text-link" href="/docs/language/c-interop/">C interop and assembly →</a>
+				<a class="text-link" href="/docs/c-interop/calling-c/">C interop →</a>
 			</div>
 		</div>
 	</section>

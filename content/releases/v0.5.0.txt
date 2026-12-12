@@ -1,0 +1,68 @@
+=== v0.5.0
+This release is about C. Ocean can now pass structs and unions to C by value, take C callbacks and function pointers, read and write C globals, link C libraries from `ocean.mod`, and generate bindings for a whole C library from its headers with `ocean cgen`. C code can call Ocean libraries through a generated header, and several Ocean libraries can share one C program.
+To get there, the language gains unions, anonymous structs, packed and aligned fields, `const` globals, read-only pointers, target blocks, and every float type C uses, along with built-in complex numbers. The standard library prints and parses all of them, and a new `math/cmplx` package does complex math.
+The [C interop guide](/docs/c-interop/calling-c/) covers all of it in one place.
+
+### Behavior changes
+- **Standard-library constants are `const`.** `math.Pi`, `math.E`, `math.Ln2`, `math.Sqrt2`, the `time` units, the `os.Mode…` bits, the `os/signal` signal numbers, `unicode.MaxRune` and `ReplacementChar`, and `utf8.RuneError`, `MaxRune` and `UTFMax` were ordinary globals before. Assigning to one is now a compile error.
+- **`extern` declarations are package-wide.** A declaration in one file is visible as `extern.name` in every file of its package, so you no longer repeat it in each file. Redeclarations of one C symbol must agree, in your package and across packages.
+- **Capitalized `extern func`s are still private.** Another package reaches one only if it is declared `export extern func`, and then calls it as `pkg.name(...)`.
+- **`union`, `const`, and `export` are reserved.** `union` and `const` are now keywords, and `export` is one directly before `extern`. `pack`, `align`, and `target` are contextual, so existing fields and variables with those names keep working.
+- **Ocean libraries called from C:** `os.Args()` now holds the host program's command line instead of being empty. A call into a library from another thread before the library has finished initializing now stops the process with a fatal error.
+- **Constant lengths are checked at compile time.** A negative constant array or buffer length is a compile error, and a negative length computed at run time is reported as a runtime error.
+- Constant shifts by the operand's width or more give 0, as shifts at run time already did.
+
+### New
+- **Float types:** `f16`, `bf16`, `f128`, and `f80` (x86 only) join `f32` and `float`. Literals for `f80` and `f128` keep their full precision:
+```ocean
+third: f128 = 1;
+third /= 3;                          // 113 bits of precision
+io.Println(io.FormatFloat128(third)); // 0.333333333333333333333333333333333317
+```
+- **Complex numbers:** `complex<T>`, `complex64`, and `complex128`, with `complex(re, im)`, `real`, `imag`, and the arithmetic operators. They are laid out and passed like C's `_Complex` types.
+- **`const` globals and read-only pointers:** `Limit: const int = 10;` can't be changed after it is initialized. `*const T` and `buffer<const T>` (C's `const T *`) can only be read through, and `*T` converts to them automatically.
+- **Unions, anonymous types, and layouts:** C-style `union`s, anonymous `struct { … }` and `union { … }` types (which can use an enclosing generic's type parameters), blank `_` padding fields, and the `pack` and `align(n)` field modifiers, with alignments up to 4096. Bitfields can be packed and aligned too.
+```ocean
+struct Header { tag u8; pack length u32; align(16) body buffer<u8, 16>; }
+pack struct Wire { kind u8; id u64; }   // 9 bytes, no padding
+```
+- **Target blocks:** `target linux, macos { … }` keeps platform-specific declarations, imports, and statements in one file. `ocean check --all-targets` checks a package once for every supported target, without needing their toolchains.
+- **Brace lists take their type from where they go:** `total({3, 4})`, `return {0, 0};`, `points.append({x: 1});`, map keys, and comparisons.
+- **Constant lengths:** a fixed array or buffer length can use `const` globals, `sizeof` of a type, and integer casts: `raw: buffer<u8, sizeof(Header)>;`.
+
+### C interop
+- **Structs by value:** C-compatible structs and unions pass to and return from `extern` functions exactly as the target's C compiler passes them, including packed, aligned, and padded structs, structs holding `f80` or `f128`, and structs passed to variadic functions such as `printf`.
+- **More C types:** `__int128` (`varint(128)`), `_Float16`, `__bf16`, `long double`, `_Float128`, the `_Complex` types, `va_list`, and C arrays in structs (`buffer<T, N>`).
+- **Function pointers and callbacks:** `extern func(P) R` is a C function pointer type. `&extern.name` passes an `extern func` to C, for example as a `qsort` comparator, and C can call it from any thread.
+- **C variables:** `extern T name;` declares a C global, `extern const T name;` a read-only one, and `extern thread_local T name;` a thread-local one.
+- **Shared declarations:** `export extern` makes a declaration a member of its package under its C name, so a binding package can declare a library once for the whole program. `asm("symbol")` binds a declaration to a different C symbol.
+- **Linking:** `link raylib m` in `ocean.mod` links C libraries and the module's own object files into every program that uses the module. `-ldflags "-lname -Ldir"` adds libraries for one build.
+- **`ocean cgen`** translates C headers into an Ocean package. It covers structs, unions, bitfield records, enums, constant macros, globals, functions, function-like macros that alias a function, and `static inline` functions, which it embeds as per-target assembly. `--targets` generates one package for several platforms, with target blocks for the differences:
+```text
+ocean cgen -p zlib -o zlib/zlib.oc zlib.h
+ocean cgen --targets installed -p sdl -o sdl/sdl.oc SDL2/SDL.h
+```
+- **Calling Ocean from C:** `ocean build --header lib.h` writes a C header declaring a library's `extern func`s and the structs they pass. Each library now carries a private copy of the runtime, so several Ocean libraries can link into one C program. An executable's `extern func`s are in its dynamic symbol table, so `dlsym` finds them.
+
+### Standard library
+- **`io`:** prints `f16`, `bf16`, `f80`, and `f128` with two decimal places, as it does `float`, and complex numbers as `(1.50-2.00i)`. `FormatFloat32`, `FormatFloat16`, `FormatBFloat16`, `FormatFloat128`, and `FormatFloat80` give exact text, and the matching `Parse…` functions read it back, rounding once to the nearest value of their type.
+- **`math/cmplx`** is a new package for `complex128`: `Abs`, `Phase`, `Polar`, `Rect`, `Conj`, `Sqrt`, `Exp`, `Log`, `Log10`, `Pow`, `Sin`, `Cos`, `Tan`, and the classification functions.
+```ocean
+io.Println(cmplx.Sqrt(complex(-4.0, 0.0)));        // (0.00+2.00i)
+io.Println(cmplx.Exp(complex(0.0, math.Pi)));      // (-1.00+0.00i)
+```
+- **`math`:** `Clamp`, `ClampInt`, and `IsFinite`, and bit conversions for every float type (`Float32bits`, `Float16bits`, `BFloat16bits`, `Float128bits`, `Float80bits`, and the matching `…frombits` functions).
+- **`encoding/json`:** encodes floats of every width with enough digits to round-trip, and `json.Number` gains `Float32()` and `Float128()`. Encoding a complex number is an error, since JSON has no form for it.
+- **`os`:** `os.SameFile(a, b)` tells whether two `FileInfo`s describe the same file, for example through a link or two spellings of one path.
+- **WebAssembly:** a host running code that formats floats must supply the `env.__ashlti3` and `env.__lshrti3` imports. The [WebAssembly page](/docs/tooling/webassembly/) describes them.
+- The standard library's own C calls now use typed `extern` declarations in target blocks instead of hand-written assembly bridges, and every exported function has a doc comment.
+
+### Bug fixes
+- **Maps:** in `m[k] = v` and compound assignments to a map entry, the map is now evaluated before the key, and the entry's address is taken only after the key is evaluated.
+- **Builds:** a build's output can't overwrite the module's `ocean.mod` or checksum file, or one of its link inputs. An object file reached by several paths is linked only once.
+- **Language server:** extern declarations are indexed for hover and go to definition, and renaming a C extern is refused, since its name is the C symbol.
+- **Floats:** integers convert to `f16` and `bf16` with a single rounding, and float literal range checks see through unary signs.
+
+### Other
+- Library builds use `llvm-link` and `opt` from your LLVM installation, when they're available, to give each Ocean library its private runtime. Without them, Linux libraries fall back to `llvm-objcopy`, and libraries for other targets can't share a C program with another Ocean library.
+- The language spec and the agent skill file describe all of the changes above.

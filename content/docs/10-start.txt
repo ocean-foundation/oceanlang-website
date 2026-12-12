@@ -141,8 +141,9 @@ View the Ocean agent skill -> https://github.com/ocean-foundation/ocean/blob/mai
 Download SKILL.md -> https://raw.githubusercontent.com/ocean-foundation/ocean/main/skills/ocean/SKILL.md
 
 --- next | Where to go next
-Read the language guide in order: it starts with the basic syntax and builds up to generics, memory, and C interop. If you prefer to learn by doing, the tutorial walks through a complete interactive program.
+Read the language guide in order: it starts with the basic syntax and builds up to generics, memory, and inline assembly. The C interop section that follows it covers calling C libraries and calling Ocean from C. If you prefer to learn by doing, the tutorial walks through a complete interactive program.
 @links
 Language guide: syntax basics -> /docs/language/basics/
+C interop: calling C functions -> /docs/c-interop/calling-c/
 Tutorial: build a checklist app -> /docs/tutorials/checklist/
 Compiler commands -> /docs/tooling/cli/

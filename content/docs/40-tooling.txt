@@ -1,7 +1,7 @@
 === tooling/cli
 group: Tooling
 title: Compiler & CLI
-desc: Every ocean command and option, how builds are cached, static linking, diagnostics, and environment variables.
+desc: Every ocean command and option, how builds are cached, static linking, C bindings, diagnostics, and environment variables.
 
 --- commands | Commands at a glance
 The compiler is a single program, `ocean`. (A build from source also produces `ocean-c`, which behaves identically.) Most commands take a location: a package directory, or a file, which selects the directory containing it. The location defaults to the current directory where it is optional.
@@ -11,6 +11,8 @@ Command | What it does
 `ocean run [location] [args…]` | Build a temporary executable, run it with the given arguments, then delete it
 `ocean build [location]` | Build an executable (for a `main` package) or a library object
 `ocean test [locations…]` | Build and run a package's tests
+`ocean check --all-targets [location]` | Check a package once for every supported target
+`ocean cgen [options] header…` | Translate C headers into an Ocean package of bindings
 `ocean target --list` | Show available compilation targets alongside their `OCOS`/`OCARCH` pairs and toolchain readiness
 `ocean target --sets` | List target sets, their aliases, and the targets each set selects
 `ocean target [--force \| --remove] [--<set>…] [target…]` | Download, reinstall, or uninstall managed toolchain bundles for targets or target sets
@@ -26,6 +28,21 @@ Command | What it does
 
 Because it goes all the way to native code, `check` needs Clang, just like `build`.
 
+`ocean check --all-targets` checks the package and its tests once for every supported target, selecting each target's target blocks, and prints `ok` or `FAIL` with the diagnostics for each. It stops before Clang, so it needs no target toolchains, which makes it a quick way to confirm that platform-specific code compiles everywhere.
+```code Terminal
+$ ocean check --all-targets .
+ok   x86_64-linux
+ok   aarch64-linux
+ok   riscv64-linux
+ok   x86_64-macos
+ok   aarch64-macos
+ok   x86_64-windows
+ok   aarch64-windows
+ok   wasm-js
+```
+@links
+Target blocks -> /docs/language/packages-and-imports/#section-target-blocks
+
 --- run | ocean run
 `ocean run` builds the program into a private temporary directory, runs it in your current directory with your terminal's input and output, and removes it afterward, even if the program fails or is interrupted. Its exit status is the program's exit status.
 
@@ -36,7 +53,7 @@ ocean run ./tools/report -- -o literal-argument
 ```
 
 --- build | ocean build
-For a `main` package, `ocean build` produces an executable named after the package directory, or the name given with `-o`. For any other package it produces a native library object, `<package>.o`, which can be linked into other programs; its `extern func` definitions are the functions C code can call (see C interop). If compilation or linking fails, the previous output file is left untouched.
+For a `main` package, `ocean build` produces an executable named after the package directory, or the name given with `-o`. For any other package it produces a native library object, `<package>.o`, which can be linked into other programs; its `extern func` definitions are the functions C code can call. If compilation or linking fails, the previous output file is left untouched.
 @table
 Option | Effect
 `-o path` | Choose the output file
@@ -44,12 +61,30 @@ Option | Effect
 `--emit-llvm` | Write the generated LLVM IR as a single text file (default `a.ll`) instead of compiling it
 `--static`, `-s` | Link the executable statically (also accepted by `run`)
 `-ldflags "-X importpath.name=value"` | Replace a package-level string variable's initializer with `value`
+`-ldflags "-lname -Ldir"` | Link the C library `name`, searching `dir` for libraries (also `-l name`, `-L dir`; also accepted by `run`)
+`--header out.h`, `-h out.h` | Also write a C header declaring the program's `extern func`s and the structs they pass
 @after
 A variable set with `-X` must be declared as `string` or initialized with a string literal; anything else is an error. Its original initializer is skipped, so any call in it never runs.
+
+Libraries given with `-l` and `-L` are added to the final link after the `link` inputs of the program's modules. They are for one build; to make a package always link a library, name it with `link` in the module's `ocean.mod`. A library object built from a non-`main` package can be linked into a C program, alongside other Ocean libraries; the C interop section describes how.
 
 Static linking needs static versions of the system libraries (and of libffi or libcurl if your program uses them) to be installed; otherwise the link fails. It only applies to `main` packages.
 
 On Windows, and when cross-compiling to macOS with the bundled `ld64.lld` linker (which does not support relocatable links), library objects are emitted as indexed archives. When building against a managed target, Ocean invokes its bundled `llvm-ar`; otherwise it expects `llvm-ar` to be available on your `PATH`.
+@links
+Linking C libraries -> /docs/c-interop/linking/
+Calling Ocean from C -> /docs/c-interop/calling-ocean/
+
+--- cgen | ocean cgen
+`ocean cgen` reads C headers and writes an Ocean package that declares the library's types, constants, variables, and functions, so you can call a C library without writing its declarations by hand. Name the headers as files or as system headers, choose the package name with `-p`, and the output file with `-o`. With `--targets`, it generates one package for several platforms, putting the declarations that differ in target blocks.
+```code Terminal
+ocean cgen -p zlib -o zlib/zlib.oc zlib.h
+ocean cgen --targets installed -p sdl -o sdl/sdl.oc SDL2/SDL.h
+```
+@after
+The output is meant to be checked in and regenerated when the library changes. The cgen page describes every option, what is translated and how, and how to provide C headers for other targets.
+@links
+Generating bindings with ocean cgen -> /docs/c-interop/cgen/
 
 --- fix | ocean fix
 Ocean writes type modifiers before the type they modify: `[]int`, `[3]int`, `*T`, and `buffer<int, 4>`. Earlier versions put them after the type (`int[]`, `int[3]`, `T*`, `buffer<int>[4]`). That syntax is now an error, and the message names the replacement, such as "Square brackets go before the type for an array. Did you mean '[]int'?".
@@ -77,14 +112,14 @@ Variable | Purpose
 `OCEAN_MOD_CACHE` | Where downloaded modules are stored (default `$HOME/.cache/ocean/modules`; fails if neither is set)
 `OCOS`, `OCARCH` | Target operating system and CPU architecture; both must be specified together
 `OCEAN_CLANG` | Override Clang with a specific executable or wrapper script
-`OCEAN_SYSROOT` | Path to a native target sysroot providing headers and libraries
+`OCEAN_SYSROOT` | Path to a native target sysroot providing headers and libraries (also the C headers `ocean cgen` reads)
 `OCEAN_TARGET_DIR` | Custom absolute path where managed target toolchains are stored
 `OCEAN_MACOS_SDK` | Absolute path to a macOS SDK directory or tarball for cross-compiling to macOS, outside the managed target directory (overrides the default downloaded SDK and selects the bundled toolchain on macOS)
 `NO_COLOR`, `CLICOLOR_FORCE` | Turn colored diagnostics off or force them on
 `SOURCE_DATE_EPOCH` | Fix the build timestamp when building the compiler reproducibly
 
 --- toolchain | What the compiler needs
-Ocean lowers your code to textual LLVM IR and delegates compilation and linking to Clang. When building for your own machine, Clang just needs to be discoverable on `PATH`—or you can point `OCEAN_CLANG` straight at the binary you want to use. Extra libraries are only pulled in when your code requires them: libffi handles C variadic calls with runtime arguments, libcurl powers native `net/http`, and the threading runtime is linked automatically whenever a program uses threads.
+Ocean lowers your code to textual LLVM IR and delegates compilation and linking to Clang. When building for your own machine, Clang just needs to be discoverable on `PATH`—or you can point `OCEAN_CLANG` straight at the binary you want to use. Extra libraries are only pulled in when your code requires them: libffi handles C variadic calls with runtime arguments, libcurl powers native `net/http`, and the threading runtime is linked automatically whenever a program uses threads. Building a library object that can share a C program with other Ocean libraries uses `llvm-link` and `opt` from the same LLVM installation, when they are available. `ocean cgen` uses Clang to read C headers.
 
 --- targets | Managing target toolchains
 To see every target Ocean knows about, its `OCOS`/`OCARCH` pair, and whether a toolchain is ready to build it, run `ocean target --list`. Passing one or more target names or target-set flags downloads and installs their managed toolchain bundles, deduplicating overlaps and skipping targets that are already installed. A target your system toolchain can already compile and link is also skipped, because builds without managed components use the system toolchain; macOS targets work differently, as described below. Adding `--remove` uninstalls the selected targets, and `ocean target --sets` lists all available sets and their aliases.
@@ -162,9 +197,13 @@ require (
 )
 
 replace github.com/example/collections => ../collections
+
+link sqlite3
 ```
 @after
-`module` names the module. `ocean` records the language version. `require` lists dependencies and the version of each, which is a Git tag or branch name. `replace` substitutes a different source for a dependency: a local directory (which must contain its own `ocean.mod`) or another module and version. Only the root module's `replace` directives take effect, and they apply to every module in the build, including dependencies of dependencies. A dependency's own `replace` lines are ignored. `require` and `replace` can be written on one line or as parenthesized blocks. Paths may be quoted, and `//` starts a comment. A `go <version>` directive is an error.
+`module` names the module. `ocean` records the language version. `require` lists dependencies and the version of each, which is a Git tag or branch name. `replace` substitutes a different source for a dependency: a local directory (which must contain its own `ocean.mod`) or another module and version. Only the root module's `replace` directives take effect, and they apply to every module in the build, including dependencies of dependencies. A dependency's own `replace` lines are ignored. `link` adds C libraries (`link sqlite3` links `-lsqlite3`) or object files inside the module to every program that uses one of the module's packages; the C interop section describes it. `require`, `replace`, and `link` can be written on one line or as parenthesized blocks. Paths may be quoted, and `//` starts a comment. A `go <version>` directive is an error.
+@links
+Linking C libraries -> /docs/c-interop/linking/
 
 --- external | External modules and ocean fetch
 External modules are declared in `ocean.mod` and fetched explicitly with `ocean fetch` rather than automatically during compilation. Running `ocean build`, `ocean check`, or `ocean test` never downloads remote repositories.
@@ -192,7 +231,9 @@ replace example.com/lib => ../lib
 For each import path, the compiler checks, in order: packages inside the current module (by full path, or by a path relative to the module root), the standard library, and the module's dependencies. The standard library lives in the `src` directory next to the compiler's `bin` directory, unless `OCEAN_SRC` points elsewhere.
 
 --- target-files | Platform-specific files
-A file whose name ends in `_native.oc` is compiled only for native targets, and one ending in `_wasm.oc` only for WebAssembly. Test files use `_native_test.oc` and `_wasm_test.oc`. All other files are shared. The selection happens before anything else, so the two variants can declare the same functions. For differences between individual operating systems or CPUs, use inline assembly selectors instead.
+A file whose name ends in `_native.oc` is compiled only for native targets, and one ending in `_wasm.oc` only for WebAssembly. Test files use `_native_test.oc` and `_wasm_test.oc`. All other files are shared. The selection happens before anything else, so the two variants can declare the same functions. For differences between individual operating systems or CPUs, use target blocks, which select code within a file by architecture and operating system.
+@links
+Target blocks -> /docs/language/packages-and-imports/#section-target-blocks
 
 === tooling/testing
 group: Tooling
@@ -428,7 +469,9 @@ OCOS=js OCARCH=wasm ocean build . -o main.wasm
 This produces a `wasm32-unknown-unknown` module. Install the managed WebAssembly toolchain (Clang and `wasm-ld`) with `ocean target wasm-js`, then load the compiled `.wasm` file in a WebAssembly host to execute it.
 
 --- host | What the host provides
-The module exports `main`, and every `extern func` under its own name. Functions it cannot resolve itself, such as memory allocation and other runtime support, are imported from the `env` module, and the JavaScript host must supply them. No JavaScript adapter is included. Ocean's integers remain 64-bit, while pointers are 32-bit.
+The module exports `main`, and every `extern func` under its own name. Functions it cannot resolve itself, such as memory allocation and other runtime support, are imported from the `env` module, and the JavaScript host must supply them. No JavaScript adapter is included. Ocean's integers remain 64-bit, while pointers are 32-bit, and C's `long` is 32-bit.
+
+Which helpers a module imports depends on the code it contains, so check `WebAssembly.Module.imports` for your compiled module: a missing import stops instantiation even if the code that needs it never runs. Code that formats floats with `io` (including printing them and `io.FormatFloat`) imports the 128-bit shift helpers `env.__ashlti3` and `env.__lshrti3`. Each takes `(resultPointer: i32, low: i64, high: i64, shift: i32)`, returns nothing, and stores the 128-bit result at `resultPointer` as two little-endian 64-bit halves; in JavaScript the `i64` arguments are BigInts. `f128` arithmetic can likewise need the C toolchain's soft-float routines, such as `__addtf3`. The standard library's `net/http/tests/wasm.py` contains working implementations of these helpers.
 
 --- library | The standard library on WebAssembly
 Much of the standard library talks to the operating system through native system calls, and those parts have no WebAssembly implementation yet: output from `io` does not work, and importing `threads`, `sync`, or `term/tui` fails to compile. `net/http` compiles, but needs a transport supplied by the host. `time.Monotonic` imports `env.ocean_time_monotonic_ns`, which must return monotonic nanoseconds as a 64-bit integer (a BigInt in JavaScript), and `time.Now` imports `env.ocean_time_now_ns`, which must return nanoseconds since 1970 in the same way. The `os` file-system and environment functions return errors, and `os/signal` reports no signals. Packages that only compute, such as `strings`, `strconv`, `sort`, `unicode`, `path`, `math`, and `encoding/json`, work as they do natively.

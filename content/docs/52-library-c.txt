@@ -170,7 +170,7 @@ Function | True for
 `IsPrint` | Characters that print visibly, and the ASCII space
 `IsIdentStart`, `IsIdentContinue` | Characters that can begin or continue an Ocean identifier
 @after
-`unicode.ToUpper(c)` and `unicode.ToLower(c)` change the case of one character, using one-to-one mappings: a character such as `ß`, whose upper-case form is two letters, is returned unchanged. `unicode.MaxRune` is the largest code point, U+10FFFF, and `unicode.ReplacementChar` is U+FFFD.
+`unicode.ToUpper(c)` and `unicode.ToLower(c)` change the case of one character, using one-to-one mappings: a character such as `ß`, whose upper-case form is two letters, is returned unchanged. The `const` globals `unicode.MaxRune` and `unicode.ReplacementChar` hold the largest code point, U+10FFFF, and U+FFFD.
 
 --- utf8 | UTF-8
 The `unicode/utf8` package converts between strings and code points. `utf8.Decode(text, offset)` reads the character starting at a byte offset and returns the code point and its length in bytes. Invalid bytes decode as `utf8.RuneError` (U+FFFD) with length 1, so a loop always makes progress.
@@ -264,7 +264,7 @@ func main() {
 }
 ```
 @after
-`signal.Interrupt`, `signal.Terminate`, and `signal.Hangup` hold the three signal numbers, and `signal.Name(number)` returns names such as `SIGINT`. `signal.Unblock()` restores normal delivery; a signal still waiting then takes effect.
+The `const` globals `signal.Interrupt`, `signal.Terminate`, and `signal.Hangup` hold the three signal numbers, and `signal.Name(number)` returns names such as `SIGINT`. `signal.Unblock()` restores normal delivery; a signal still waiting then takes effect.
 
 --- threads | Threads and platforms
 Signals are blocked per thread, and threads you start afterwards inherit the setting. Call `Block` at the start of `main`, before starting any threads, so that no thread receives the signals directly. Signals sent to the process are then collected by whichever thread calls `Pending` or `Wait`.

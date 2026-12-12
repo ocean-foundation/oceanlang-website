@@ -168,7 +168,7 @@ Command | Effect
 === library/math
 group: Standard library
 title: math
-desc: Trigonometry, powers, logarithms, rounding, and floating-point helpers for float values.
+desc: Trigonometry, powers, logarithms, rounding, clamping, and floating-point helpers for float values, and the raw bits of every float type.
 
 --- overview | Overview
 All functions take and return `float` values unless noted. Angles are in radians. The package is implemented in Ocean (with some assembly for speed) and doesn't depend on the C math library.
@@ -188,17 +188,105 @@ func main() {
 ```
 @table
 Group | Functions
-Constants | `Pi`, `E`, `Ln2`, `Sqrt2`
+Constants | `Pi`, `E`, `Ln2`, `Sqrt2` (`const float`)
 Trigonometry | `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`, `Atan2(y, x)`
 Powers and logarithms | `Pow(x, y)`, `Sqrt`, `Exp`, `Exp2`, `Log` (natural), `Log2`, `Log10`, `Hypot(x, y)`
 Rounding | `Trunc`, `Floor`, `Ceil`, `Round` (halves round away from zero)
-Arithmetic | `Abs`, `Copysign(x, y)`, `Min`, `Max`, `Mod(x, y)`
-IEEE values | `NaN()`, `Inf(sign)`, `IsNaN(x)`, `IsInf(x, sign)`, `Signbit(x)`, `Float64bits(x)`, `Float64frombits(bits)`
+Arithmetic | `Abs`, `Copysign(magnitude, sign)`, `Min`, `Max`, `Mod(x, y)`
+Limiting | `Clamp(x, min, max)`, `ClampInt(x, min, max)` (for `int`)
+IEEE values | `NaN()`, `Inf(sign)`, `IsNaN(x)`, `IsInf(x, sign)`, `IsFinite(x)`, `Signbit(x)`
+
+--- clamp | Clamping and checking values
+`math.Clamp(x, min, max)` limits a `float` to the range from `min` to `max`, and `math.ClampInt` does the same for an `int`. `math.IsFinite(x)` is true for every number except NaN and the two infinities, which makes it a one-call check before using a value that came from a division or from user input.
+```code
+// check: run
+// expect: 1.00 0 true false
+package main;
+
+import "io";
+import "math";
+
+func main() {
+    volume := math.Clamp(1.25, 0.0, 1.0);
+    index := math.ClampInt(-3, 0, 9);
+    io.Println(volume, " ", index, " ", math.IsFinite(2.5), " ", math.IsFinite(1.0 / 0.0));
+}
+```
+@after
+If `x` is NaN, `Clamp` returns it unchanged, since NaN compares false with everything.
+
+--- bits | Raw bits of every float type
+Each float type has a pair of functions that convert a value to the integer holding its IEEE bit pattern and back. They are useful for hashing, serialization, and inspecting signs and exponents directly.
+@table
+Type | To bits | From bits | Bits type
+`float` | `Float64bits(x)` | `Float64frombits(bits)` | `uint`
+`f32` | `Float32bits(x)` | `Float32frombits(bits)` | `u32`
+`f16` | `Float16bits(x)` | `Float16frombits(bits)` | `u16`
+`bf16` | `BFloat16bits(x)` | `BFloat16frombits(bits)` | `u16`
+`f128` | `Float128bits(x)` | `Float128frombits(bits)` | `varuint(128)`
+`f80` (x86-64 only) | `Float80bits(x)` | `Float80frombits(bits)` | `varuint(80)`
+```code
+// check: run
+// expect: 1065353216 15360 16256
+package main;
+
+import "io";
+import "math";
+
+func main() {
+    io.Println(math.Float32bits(1.0), " ", math.Float16bits(1.0), " ", math.BFloat16bits(1.0));
+}
+```
 
 --- details | Special values and accuracy
-Invalid inputs return NaN, and overflow returns infinity, rather than panicking. `Log(0)` is negative infinity. `Inf(sign)` gives negative infinity for a negative sign and positive infinity otherwise; `IsInf(x, 0)` accepts either. `Float64bits` and `Float64frombits` convert between a float and its raw bits as a `uint`.
+Invalid inputs return NaN, and overflow returns infinity, rather than panicking. `Log(0)` is negative infinity. `Inf(sign)` gives negative infinity for a negative sign and positive infinity otherwise; `IsInf(x, 0)` accepts either. `Min` and `Max` return NaN if either argument is NaN, and treat `-0` as smaller than `+0`. `Copysign(magnitude, sign)` returns `magnitude` with the sign of `sign`.
+
+The functions other than the bit conversions work on `float`. Convert other float types with `->`, and use `math/cmplx` for complex numbers.
 
 The results are close approximations, not always correctly rounded. Trigonometric functions lose accuracy for very large angles, so keep angles within a few turns of zero.
+@links
+math/cmplx -> /docs/library/math/cmplx/
+
+=== library/math/cmplx
+group: Standard library
+title: math/cmplx
+desc: Absolute values, phases, square roots, exponentials, logarithms, powers, and trigonometry for complex128 numbers.
+
+--- overview | Overview
+The `math/cmplx` package provides mathematical functions for `complex128` values, the language's built-in complex numbers with `float` parts. Like `math`, it is written in Ocean and doesn't call the C library. Building, splitting, and doing arithmetic on complex numbers is part of the language itself: `complex(re, im)`, `real(z)`, `imag(z)`, and the usual operators.
+```code
+// check: run
+// expect: 5.00 (0.00+2.00i)
+// expect: 2.00 1.57
+// expect: (-1.00+0.00i)
+package main;
+
+import "io";
+import "math";
+import "math/cmplx";
+
+func main() {
+    io.Println(cmplx.Abs(complex(3.0, 4.0)), " ", cmplx.Sqrt(complex(-4.0, 0.0)));
+    r, theta := cmplx.Polar(complex(0.0, 2.0));
+    io.Println(r, " ", theta);
+    io.Println(cmplx.Exp(complex(0.0, math.Pi)));     // Euler: e^(iπ) = -1
+}
+```
+@table
+Group | Functions
+Parts and forms | `Abs(z)`, `Phase(z)`, `Polar(z)` (returns `r, theta`), `Rect(r, theta)`, `Conj(z)`
+Special values | `Inf()`, `NaN()`, `IsInf(z)`, `IsNaN(z)`
+Powers and logarithms | `Exp`, `Log` (natural), `Log10`, `Sqrt`, `Pow(x, y)`
+Trigonometry | `Sin`, `Cos`, `Tan`
+@links
+Complex numbers in the language -> /docs/language/variables/#section-complex
+
+--- branches | Branch cuts and special values
+The functions return principal values, and angles are in radians, with `Phase` in the range from -π to π. `Log`, `Sqrt`, and `Pow` have their branch cut along the negative real axis, and the sign of a zero imaginary part picks the side: `Sqrt(complex(-4.0, 0.0))` is `(0+2i)`, while `Sqrt(complex(-4.0, -0.0))` is `(0-2i)`.
+
+`IsInf` is true when either part is infinite, and `IsNaN` when either part is NaN and neither is infinite, so a value with one infinite part counts as infinite. `Inf()` is `complex(+Inf, +Inf)`. `Pow(0, y)` is 1 when `y` is 0, 0 when `real(y) > 0`, and `Inf()` otherwise. `Abs` doesn't overflow when the parts are large. The functions are as accurate as the `math` functions they are built on.
+
+For other complex types, convert with `->`: `cmplx.Sqrt(z -> complex128)`.
 
 === library/time
 group: Standard library
@@ -206,7 +294,7 @@ title: time
 desc: Pause execution, measure elapsed time, read the wall clock, and express durations in nanoseconds.
 
 --- durations | Durations
-Durations in Ocean are `int` values counting nanoseconds. The package exports units to make them readable: `time.Nanosecond`, `time.Microsecond`, `time.Millisecond`, and `time.Second`. Multiply to build a duration, such as `250 * time.Millisecond`.
+Durations in Ocean are `int` values counting nanoseconds. The package exports units to make them readable: `time.Nanosecond`, `time.Microsecond`, `time.Millisecond`, and `time.Second`, which are `const int` globals. Multiply to build a duration, such as `250 * time.Millisecond`.
 
 --- sleep-measure | Sleeping and measuring
 `time.Sleep(duration)` pauses the calling thread for at least about that long; zero and negative durations return immediately. `time.Monotonic()` returns a reading from a clock that only moves forward, in nanoseconds. Its starting point is arbitrary, so it is only useful for measuring the time between two readings in the same program.

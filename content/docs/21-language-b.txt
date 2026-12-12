@@ -67,6 +67,33 @@ Methods can only be declared in the package that defines their receiver type, th
 --- init-order | Initialization order and errors
 Imported packages are initialized before the packages that import them. Inside a package, global variables are initialized file by file in filename order, and in declaration order within each file. Import cycles, two files disagreeing about the package name, conflicting declarations, and use of another package's private names are all compile-time errors.
 
+--- target-blocks | Target blocks
+Some code only makes sense on certain platforms: a C function that exists only on Linux, a path separator, a page size. A target block, `target selectors { … }`, holds code that is compiled only for the targets it selects. At file scope it holds declarations and imports; inside a function, statements.
+```code
+// check: run
+// expect: unix-like
+package main;
+
+import "io";
+
+target linux, macos { kind := "unix-like"; }
+target windows { kind := "windows"; }
+target wasm { kind := "webassembly"; }
+
+func main() {
+    io.Println(kind);
+    target !windows {
+        // statements for every target except Windows
+    }
+}
+```
+@after
+A selector is an architecture (`x86_64`, `aarch64`, `riscv64`, or `wasm`), an operating system (`linux`, `macos`, `windows`, or `js`), an exact pair such as `aarch64/linux`, or `native` for every target except WebAssembly. A block applies when any of its positive selectors matches the target and none of its `!` selectors does, so `target linux, macos, !aarch64` means Linux or macOS, but not on AArch64.
+
+Target blocks open no scope: the contents of a block that applies belong to the surrounding file or function, as if written there. That is why `kind` above is visible in `main`, and why two blocks that never apply together can declare the same name. A block that doesn't apply must still parse, but is dropped before names are resolved, so it can use functions and types that only exist on its targets. Blocks can be nested.
+
+Since most builds only check the blocks for one target, run `ocean check --all-targets` to check a package once for every supported target, without needing their toolchains.
+
 === language/strings
 group: Language guide
 title: Strings
@@ -216,6 +243,30 @@ func main() {
 }
 ```
 
+--- constant-lengths | Constant lengths
+The length of a fixed array in a global, a struct field, or a type declaration must be known when the program is compiled. Besides a number, a constant length can be a `const` integer global whose initializer is itself constant (`N`, or `pkg.N` from another package), `sizeof` of a type with a fixed layout, a cast of a constant length to an integer type, or arithmetic and bitwise operators combining them. A local variable's length can be any integer expression, evaluated once at its declaration.
+```code
+// check: run
+// expect: 6 8 44
+package main;
+
+import "io";
+
+Rows: const int = 3;
+
+struct Header { tag u8; length u32; }
+
+grid: [Rows * 2]int;                 // const global arithmetic
+raw: buffer<u8, sizeof(Header)>;     // sizeof
+small: [300 -> u8]int;               // a cast wraps: 300 as a u8 is 44
+
+func main() {
+    io.Println(len(grid), " ", len(raw), " ", len(small));
+}
+```
+@after
+A type cannot contain its own size, so `struct S { b buffer<u8, sizeof(S)>; }` is an error, and `sizeof` of a type parameter is not constant. A negative length is a compile-time error for a constant and a runtime error otherwise.
+
 --- array-param | Accepting arrays of any length
 To write a function that accepts a fixed array of any length, use the parameter type `array<T>`. A `[n]T` of any length can be passed to it. `array<T>` describes arrays but cannot create one: construct a `[n]T` and pass it.
 ```code
@@ -331,8 +382,28 @@ func main() {
 }
 ```
 
---- literals | Array literals need a type outside assignments
-A brace list on the right of an assignment or declaration takes its type from the variable: `values: []int = {1, 2};`. Everywhere else, such as in a function argument or a `return`, the literal needs its type written in front: `sum([]int{1, 2})`, `return []string{"a"};`.
+--- literals | Brace lists without a type
+A brace list with no type in front, `{…}`, takes its type from wherever it is going: the declared type of a variable, the parameter of a function or method it is passed to, the result type of a `return`, a field or element of another literal, a map key, or the other operand of a comparison. The destination can be a struct, union, fixed array, sized buffer, dynamic array, or map.
+```code
+// check: run
+// expect: 7 {x: 0, y: 0} [{x: 1, y: 0}]
+package main;
+
+import "io";
+
+struct Point { x int; y int; }
+
+func origin() Point { return {0, 0}; }
+func total(p Point) int { return p.x + p.y; }
+
+func main() {
+    points: []Point;
+    points.append({x: 1});
+    io.Println(total({3, 4}), " ", origin(), " ", points);
+}
+```
+@after
+Where there is no such destination, as in `values := {1, 2, 3};`, or when the destination is an interface or a generic type parameter, the list becomes a fixed array whose length is its entry count and whose element type is the type of the first entry. `{}` on its own cannot be typed that way. You can always write the type in front, as in `[]int{1, 2}`.
 @note
 For historical reasons, `[5]int` used as an expression on its own (without braces) creates a dynamic array of five zeros. Use `values: [5]int;` or `[5]int{}` when you want a fixed-size array.
 
@@ -541,6 +612,111 @@ func main() {
 Adjacent bitfields share storage. They fill it in order, starting from the lowest bits, until the next one would take the group past 64 bits. An ordinary field between bitfields starts a new group. Here all five fields fit in 20 bits, so the whole struct takes 4 bytes. Writing a value that doesn't fit keeps its low bits and leaves the neighboring fields alone. Reading a signed field sign-extends it. An assignment or a prefix `++`/`--` used as a value gives back what was actually stored, so `++p.alpha` on a field holding 7 is -8. Postfix `p.alpha++` gives back the old value, 7, and still stores -8. Enum variant payloads can't contain bitfields.
 
 A bitfield has no address of its own, so `&p.red` is an error, and so is calling a method with a pointer receiver on one. If you write the type as `varint(n)` and then give the field fewer than `n` bits, as in `num varint(6) : 5;`, the compiler warns that the two sizes disagree. Defined types are exempt from the warning, so `type Nibble varint(4);` followed by `low Nibble : 3;` compiles quietly.
+
+--- unions | Unions
+A `union` is declared like a struct, but all of its fields share the same bytes, starting at offset 0. It is as large as its largest field. Writing one field changes what every other field reads, and reading a field reinterprets whatever bytes are there. Ocean does not record which field was written last; when you need to know, keep a separate tag, or use an enum instead.
+```code
+// check: run
+// expect: 4607182418800017408
+package main;
+
+import "io";
+
+union Value {
+    integer int;
+    floating float;
+}
+
+func main() {
+    v := Value{floating: 1.0};
+    io.Println(v.integer);      // the same 8 bytes, read as an int
+}
+```
+@after
+A union literal initializes at most one field, by name or positionally the first, and the rest of the bytes are zero. Equality and hashing compare a union's raw bytes. Otherwise unions behave like structs: they can have methods, be fields and elements, be boxed in `any`, and be passed to C.
+
+A union cannot copy or release data it doesn't know is there, so its fields must be plain data: booleans, numbers, pointers, buffers, and structs or unions made only of those. Strings, arrays, dynamic arrays, maps, interfaces, function values, and enums are rejected. Use `buffer<T, N>` instead of a fixed array. Unions cannot have type parameters, value parameters, or bitfields.
+
+--- anonymous | Anonymous structs and unions
+`struct { … }` and `union { … }` can be written directly as a type, without declaring a name: for a variable, a parameter, a result, an element, or a field. As a field type they give a nested member, as in C.
+```code
+// check: run
+// expect: 3 x
+package main;
+
+import "io";
+
+struct Shape {
+    kind int;
+    size union { radius float; sides struct { w float; h float; }; };
+}
+
+func pair<T>(a, b T) struct { first T; second T; } {
+    return {a, b};
+}
+
+func main() {
+    p := pair<int>(1, 2);
+    v := struct { a int; b string; }{a: 1, b: "x"};
+    s := Shape{kind: 1};
+    s.size.sides.w = 2.0;
+    io.Println(p.first + p.second, " ", v.b);
+}
+```
+@after
+Two anonymous types are the same type when they have the same kind, field names, field types, and modifiers, wherever they are written, even in different packages. They are never the same as a named struct. Their fields follow the rules of named structs and unions, except that array lengths in them must be number literals. They can use the type parameters of an enclosing generic declaration, as `pair` does above: `pair<int>` returns exactly `struct { first int; second int; }`. Anonymous types have no methods.
+
+`type Name struct { … }` (or `union`) is another way to declare a named struct, the same as `struct Name { … }`, and `type Name = struct { … };` gives an anonymous type a shorter name.
+
+--- blank-fields | Blank fields
+A field named `_` is padding: it takes up space and alignment like any field, but has no name, so nothing can read or write it. Blank fields are zeroed, copied along with their struct, and ignored by equality, hashing, printing, and reflection. A positional literal skips them, so `Reserved{1, 64}` below sets `version` and `size`.
+```code
+// check: run
+// expect: {version: 1, size: 64} 16
+package main;
+
+import "io";
+
+struct Reserved {
+    version u16;
+    _ buffer<u8, 6>;
+    size int;
+}
+
+func main() {
+    r := Reserved{1, 64};
+    io.Println(r, " ", sizeof(Reserved));
+}
+```
+@after
+Blank fields are mostly used to reproduce a C struct's layout exactly, including bytes C reserves for later use. They must be plain data, as union fields must. A blank bitfield, such as `_ u8 : 2;`, is that many padding bits between bitfields.
+
+--- pack-align | Packed and aligned fields
+Normally each field starts at the next offset that is a multiple of its alignment, and the struct's size is rounded up to its largest alignment, as in C. Two field modifiers change this. `pack` gives a field alignment 1, so it starts right after the previous field, with no padding. `align(n)` raises a field's alignment to at least `n`, a power of two from 1 to 4096, and `pack align(n)` sets it to exactly `n`. Writing `pack struct` (or `pack union`) packs every field.
+```code
+// check: run
+// expect: 32 9 64 8
+package main;
+
+import "io";
+
+struct Header { tag u8; pack length u32; align(16) body buffer<u8, 16>; }
+pack struct Wire { kind u8; id u64; }
+struct Line { align(64) counter int; }
+
+func main() {
+    h: Header;
+    h.length = 7;
+    h.length += 1;
+    io.Println(sizeof(Header), " ", sizeof(Wire), " ", sizeof(Line), " ", h.length);
+}
+```
+@after
+In `Header`, `length` sits at offset 1 instead of 4, and `body` starts at 16. `Wire` has no padding at all. These match GCC and Clang's `packed` and `aligned(n)` attributes, which is what they are mainly for: matching the layout of C structs, file formats, and network packets. A struct's alignment is its largest field alignment, so `align(n)` also aligns every variable, element, and allocation of the struct. Heap allocations are aligned to 16 bytes, or to the allocated type's alignment when that is larger, so only values of over-aligned types pay for the extra space.
+
+A packed field may have any type. A field placed below its natural alignment can be read, written, and updated with `+=` or `++` directly, but it has no usable address: `&h.length`, calling a pointer-receiver method on it, and converting a sized buffer stored in it to a pointer, or passing it to a sized-buffer parameter, are compile errors. A pointer to the whole struct is fine. Deferring `append`, `delete`, or `free` on a packed field is also an error; copy it to a local first.
+
+`pack` and `align(n)` on a bitfield apply to the storage unit it shares with its neighbors: `struct { c u8; pack a i32 : 20; }` stores `a` in the 3 bytes after `c`. `pack` and `align` are only modifiers in this position, so fields can still be named `pack` or `align`.
 
 --- defined-types | Defining new types
 `type Name Existing;` defines a new type with the same representation as an existing one but its own identity. A `UserID` defined from `int` is not interchangeable with `int` or with another type defined from `int`; converting requires a cast. This catches mix-ups, such as passing a user ID where an order ID is expected. Defined types can have their own methods.

@@ -1,0 +1,816 @@
+=== c-interop/calling-c
+group: C interop
+title: Calling C functions
+desc: Declare C functions with extern, call them with extern.name, pass strings, pointers, and variadic arguments, and share declarations between packages.
+
+--- overview | How Ocean talks to C
+Ocean compiles to native code with the C calling convention available on every target, so it can call C libraries directly, with no wrapper code. You describe each C function with an `extern` declaration, and the linker finds it when the program is built. The pages in this section cover the whole boundary:
+@links
+Calling C functions (this page) -> /docs/c-interop/calling-c/
+C types in Ocean -> /docs/c-interop/types/
+Structs and unions -> /docs/c-interop/structs/
+Function pointers and C variables -> /docs/c-interop/callbacks-and-variables/
+Calling Ocean from C -> /docs/c-interop/calling-ocean/
+Linking C libraries -> /docs/c-interop/linking/
+Generating bindings with ocean cgen -> /docs/c-interop/cgen/
+@after
+For a large C library you rarely write the declarations yourself: `ocean cgen` reads the C headers and writes an Ocean package that declares everything for you.
+
+--- extern | Declaring C functions
+An `extern` declaration describes a function provided by a C library or the C runtime. It uses C's order: the result type, the name, and the parameters with their types first and optional names after. Use Ocean's type names, `void` for "no result", and `()` or `(void)` for no parameters. Declarations go at file scope.
+
+Call an extern function with the `extern.` prefix. Calling it by its bare name is an error, so every call that crosses into C is visible in the source.
+```code
+// check: run
+// expect: Hello from C
+package main;
+
+extern i32 puts(buffer<const i8> text);
+
+func main() {
+    extern.puts("Hello from C\0".data);
+}
+```
+@after
+Extern declarations are package-wide: a declaration in any file of a package is visible as `extern.name` in all of its files. You may declare the same function again in another file, but only with the same types. Declarations of one C function in different packages must agree too, since they all bind the same C symbol.
+
+--- types | Matching the C signature
+You are responsible for matching the C function's real signature: the compiler checks your calls against your declaration, not against the C header. The most common mistake is `int`: Ocean's `int` is 64 bits, while C's `int` is 32 bits, so declare C `int` as `i32`. The next page lists every C type and its Ocean equivalent.
+@table
+C type | Ocean type
+`int`, `unsigned int` | `i32`, `u32`
+`long long`, `size_t` | `int`, `uint` (on 64-bit platforms)
+`double`, `float` | `float`, `f32`
+`char *` | `buffer<i8>`
+`const char *` | `buffer<const i8>`
+`void *`, `const void *` | `*void`, `*const void`
+`T *`, `const T *` | `*T`, `*const T`
+@links
+C types in Ocean -> /docs/c-interop/types/
+
+--- strings | Passing strings and arrays
+Ocean strings and arrays are not C pointers: they carry a header. Pass their `.data` field, which is a raw pointer to their bytes or elements. C strings also need a terminating zero byte, which Ocean strings do not have, so add one: `"text\0".data`, or `(text + "\0").data` for a variable.
+
+A string's `.data` used as an argument is a temporary copy that is valid only during that call, so C code cannot modify the original string. This also means the `.data` of a `const` string can be passed. If C needs to keep the pointer or write into the bytes, pass the `.data` of a named `[]i8` array that outlives the call.
+
+--- pointers | Pointers, void *, and NULL
+Any typed pointer converts automatically to `*void`, and any pointer converts to `*const void`. Converting back requires a cast, written with parentheses because the target type is more than one word: `raw -> (*int)`.
+```code
+// check: run
+// expect: 42
+package main;
+
+import "io";
+
+extern *void malloc(uint bytes);
+extern void free(*void memory);
+
+func main() {
+    raw := extern.malloc(sizeof(int) -> uint);
+    if ((raw -> int) == 0) panic "allocation failed";
+    number := raw -> (*int);
+    *number = 42;
+    io.Println(*number);
+    extern.free(number);
+}
+```
+@after
+Ocean pointers are non-nullable, but their default value is address zero, which is C's `NULL`. Pass `zero(*void)` (or `zero(*T)`, `zero(buffer<T>)`) where C expects `NULL`, and test a returned pointer with `(raw -> int) == 0`.
+
+Declaring a parameter `*const T` or `buffer<const T>` (C's `const T *`) promises that the C function only reads through it. An Ocean `*T` or `buffer<T>` converts to it automatically. A pointer C returns as `const T *` comes back read-only, so Ocean code cannot write through it without an explicit cast. The memory page describes read-only pointers.
+
+--- variadic | C variadic functions
+End the parameter list with `...` to declare a variadic C function such as `printf`. Extra arguments are passed with their Ocean types, except that C's default promotions apply: booleans and integers narrower than 32 bits are widened to C `int`, and `f32` is passed as `double`. A `varint(n)` or `varuint(n)` is widened to 32 or 64 bits. Strings, pointers, buffers, and C-compatible structs may be passed too, and an Ocean `...any` parameter can be forwarded straight into a C variadic call.
+```code
+// check: run
+// expect: 7 2.5 ok
+package main;
+
+extern i32 printf(buffer<const i8> format, ...);
+
+func main() {
+    extern.printf("%d %.1f %s\n\0".data, 7 -> i32, 2.5, "ok\0".data);
+}
+```
+@after
+A variadic declaration needs at least one fixed parameter. Calls whose argument list is only known at run time (forwarding `...any`) go through libffi, which Ocean links automatically for programs that use them.
+@note
+C's `stdio` keeps its own output buffer, separate from Ocean's `io` package. When a program prints with both `printf` and `io.Println`, the lines can appear out of order. Call `fflush(stdout)` from C, or print through one of them only.
+
+--- asm-labels | Binding a different C symbol
+Some C functions are not linked under the name the header uses. glibc's `scanf`, for example, is really the symbol `__isoc99_scanf`, because the header redirects it with an asm label. Ocean declarations can do the same: add `asm("symbol")` after the parameter list, and the declaration is called by its Ocean name but links to that symbol.
+```code
+// check: run
+// expect: hello
+package main;
+
+extern i32 print_line(buffer<const i8> text) asm("puts");
+
+func main() {
+    extern.print_line("hello\0".data);
+}
+```
+@after
+The label is used exactly as written. The target's C symbol prefix is not added, so on macOS, where C symbols start with an underscore, you write `asm("_puts")`. Labels also let you call a C function whose name is an Ocean keyword or type name, such as `match` or `string`: declare it as `match_` with `asm("match")`. Two declarations that bind the same symbol must agree, however they are named.
+
+--- export-extern | Sharing declarations between packages
+Without anything extra, externs are private to their package. Put `export` before `extern` to make the declaration a member of its package under its C name, whatever its capitalization. Other packages then call it as `pkg.name(...)`, with the C calling convention, exactly as the declaring package uses `extern.name(...)`.
+```code
+// check: run
+// expect: 3
+// file: ocean.mod
+module example.com/app
+
+ocean 0.1
+// file: clib/clib.oc
+package clib;
+
+export extern i32 abs(i32 value);
+// file: main.oc
+package main;
+
+import "io";
+import "example.com/app/clib";
+
+func main() {
+    io.Println(clib.abs(-3));
+}
+```
+@after
+This is how binding packages work: one package declares a C library's interface with `export extern`, and the rest of the program imports it. `ocean cgen` generates such packages. Inside its own package an exported extern is still only `extern.name`, so `export extern void free(*void p);` does not hide the built-in `free` there. An exported extern is not reachable through a dot import.
+
+=== c-interop/types
+group: C interop
+title: C types in Ocean
+desc: The Ocean type for every C type: integers, floats, long double, _Float16, __int128, complex numbers, pointers, arrays, and enums.
+
+--- integers | Integers and booleans
+C's integer types have different sizes on different platforms, while Ocean's have the same size everywhere. Choose the Ocean type with the C type's size on your target. `long` is the usual trap: it is 64 bits on Linux and macOS but 32 bits on Windows and WebAssembly.
+@table
+C type | Ocean type
+`bool`, `_Bool` | `bool`
+`char`, `signed char`, `unsigned char` | `i8`, `i8`, `u8`
+`short`, `unsigned short` | `i16`, `u16`
+`int`, `unsigned int` | `i32`, `u32`
+`long`, `unsigned long` | `int`, `uint` (`i32`, `u32` on Windows and WebAssembly)
+`long long`, `unsigned long long` | `int`, `uint`
+`size_t`, `ptrdiff_t`, `intptr_t` | `uint`, `int`, `int` (32-bit on WebAssembly)
+`__int128`, `unsigned __int128` | `varint(128)`, `varuint(128)`
+`int8_t` … `uint64_t` | `i8` … `u64`
+@after
+Booleans and integers narrower than 32 bits are extended to 32 bits the way C requires when they are passed. `varint(n)` and `varuint(n)` can cross the boundary only with a width C has (8, 16, 32, 64, or 128 bits); any other width is an error in the declaration. Passing an integer wider than 64 bits anywhere other than a 128-bit parameter is an error, so narrow it with `->` first.
+
+--- floats | Floating point
+@table
+C type | Ocean type
+`float`, `double` | `f32`, `float` (also written `f64`)
+`_Float16`, `__fp16` | `f16`
+`__bf16` | `bf16`
+`long double` | `f80` on x86-64, `f128` on AArch64 Linux, RISC-V, and WebAssembly, `float` on Windows on ARM and Apple silicon
+`_Float128`, `__float128` | `f128`
+@after
+`f16` and `bf16` are passed exactly like C's `_Float16` and `__bf16`, including as variadic arguments, where C does not promote them.
+
+`f80` (the x87 80-bit format, available only on x86 targets) and `f128` (IEEE binary128, on every target) are passed like C's `long double` and `__float128`: directly on Linux, macOS, and WebAssembly, and through a pointer to a copy on Windows x86-64, as MinGW passes them. As variadic arguments they are not promoted, so `printf("%Lf", x)` takes an `f80` on x86-64. Structs, unions, and complex numbers that hold them pass by value as Clang passes the same C aggregate of `long double` or `__float128`.
+
+A float type can only appear in a C declaration on targets where C has it. C has no 16-bit floats on WebAssembly, and no binary128 type on macOS or on Windows on ARM, so an `extern` declaration, `extern func`, or extern variable that uses one there is a compile error. Keep such declarations in a target block for the targets that have the type. 16-bit floats, `f80`, and `f128` also cannot be passed in calls whose arguments are only known at run time, because libffi has no such types.
+
+--- complex | Complex numbers
+`complex<T>` is C's `T _Complex`. `complex64` is `float _Complex`, `complex128` is `double _Complex`, and `long double _Complex` is `complex<f80>` or `complex<f128>`, following `long double`. They are passed and returned as Clang passes them on every target.
+```code
+// check: run
+// expect: -3 4
+// file: ocean.mod
+module example.com/app
+
+ocean 0.1
+
+link m
+// file: main.oc
+package main;
+
+import "io";
+
+extern complex128 cpow(complex128 base, complex128 exponent);
+
+func main() {
+    z := extern.cpow(complex(1.0, 2.0), 2.0);
+    io.Println(real(z) -> int, imag(z) -> int);
+}
+```
+@after
+`cpow` lives in the C math library, so the module's `ocean.mod` links it with `link m`. Complex arithmetic itself is part of the language, described on the variables page.
+@links
+Complex numbers -> /docs/language/variables/#section-complex
+
+--- pointers | Pointers, strings, and arrays
+@table
+C type | Ocean type
+`T *` | `*T`
+`const T *` | `*const T`
+`void *`, `const void *` | `*void`, `*const void`
+`char *`, `const char *` | `buffer<i8>`, `buffer<const i8>`
+`T *` used as an array | `buffer<T>` (or `buffer<const T>`)
+`T name[N]` in a struct or global | `buffer<T, N>`
+`T name[]` (unknown size) | `buffer<T, 1>`, indexed past 0
+function pointer | `extern func(P...) R`
+`va_list` | received from C and passed on; see below
+@after
+Every pointer-like type (`*T`, `*void`, unsized buffers, and `extern func` types) is one C pointer at the boundary, so you can choose whichever is most convenient. A buffer is indexable, which suits arrays and strings, while `*T` suits a single value.
+
+Ocean's fixed arrays `[N]T` carry a length header and are not laid out like C arrays. Use `buffer<T, N>` for a C array inside a struct or global.
+
+A `va_list` (for functions such as `vprintf`) has a different shape on each target: `buffer<u64, 3>` on x86-64 (except Windows, where a `va_list` parameter is a `*void`), a 32-byte struct on AArch64 Linux, and `*void` elsewhere. Ocean code can receive one from C and pass it on, but cannot create one.
+
+--- records | Structs, unions, and enums
+@table
+C type | Ocean type
+`struct S` | a struct with the same fields, or an opaque struct used only through pointers
+`union U` | an Ocean `union` with the same fields
+`enum E` | its underlying integer type (`i32`, `u32`, or the fixed type of `enum E : unsigned char`), with one constant per enumerator
+`struct` with `packed` or `aligned(n)` | a struct with `pack` and `align(n)` fields
+@after
+Ocean `enum`s are tagged unions and cannot cross the boundary by value. Declare C enums as their integer type and the enumerators as `const` globals: `Z_OK: const i32 = 0;`. Structs and unions are described on the next page.
+@links
+Structs and unions -> /docs/c-interop/structs/
+
+=== c-interop/structs
+group: C interop
+title: Structs and unions
+desc: Pass structs and unions by value, match C's packed and aligned layouts, and share struct definitions with C.
+
+--- by-value | Passing structs by value
+A struct whose fields all have C equivalents is C-compatible, and can be passed to and returned from extern functions by value. Ocean lays it out exactly as C lays out a struct with the same fields in the same order, and passes it in registers, on the stack, or through a hidden pointer, exactly as the target's C ABI requires.
+```code
+// check: run
+// expect: 3 2
+package main;
+
+import "io";
+
+struct Div { quot i32; rem i32; }
+
+extern Div div(i32 numerator, i32 denominator);
+
+func main() {
+    result := extern.div(17, 5);
+    io.Println(result.quot, result.rem);
+}
+```
+@after
+C's `div` returns a `div_t`, which is `struct { int quot; int rem; }`. The Ocean struct needs the same field types in the same order; field names don't matter to C.
+
+--- compatible | What makes a struct C-compatible
+A struct is C-compatible when it has at least one field and every field is one of these:
+@table
+Allowed field | C equivalent
+`bool`, a float, an 8- to 128-bit integer | the scalar of that size
+a pointer, `*void`, an unsized `buffer<T>`, an `extern func` type | a pointer
+`buffer<T, N>` of allowed elements | an array `T[N]`
+a C-compatible struct or union | a nested struct or union
+a blank `_` field | padding
+@after
+Strings, fixed arrays `[N]T`, dynamic arrays, maps, interfaces, function values, enums, bitfields, empty structs, and structs with value parameters are rejected, and the error names the offending field. A struct owns nothing that C could see, so it is copied byte for byte into and out of the call. Generic struct instances qualify when their fields do.
+
+A C-compatible struct can also be a variadic argument, passed as C passes it to a variadic function. Calls whose arguments are only known at run time (forwarding `...any`) go through libffi, which only understands naturally laid-out structs: a union, or a struct with `pack`, `align(n)`, or blank fields that move a field from its natural offset, is a compile error as a fixed parameter there and a panic as a forwarded argument. Pass a pointer to such a struct instead.
+@note
+On AArch64 Linux, a struct of at most 16 bytes that `align(n)` on its fields makes 16-byte aligned cannot be passed by value as a parameter or variadic argument. C passes such a struct differently depending on whether the `aligned` attribute is on a field or on the whole struct, and Ocean can't tell which one the C side used. It can still be a result. Pass a pointer to it instead.
+
+--- unions | Unions
+Ocean's `union` is C's untagged union: every field starts at offset 0 and shares the same bytes. A union of C-compatible fields passes by value like the C union.
+```code
+// check: run
+// expect: 1065353216
+package main;
+
+import "io";
+
+union Bits { value f32; raw u32; }
+
+func main() {
+    bits := Bits{value: 1.0};
+    io.Println(bits.raw);
+}
+```
+@after
+The types page describes unions in full, including the plain-data rule for their fields.
+@links
+Unions -> /docs/language/types/#section-unions
+
+--- layout | Matching packed and aligned layouts
+C code often changes a struct's layout with `__attribute__((packed))`, `aligned(n)`, `#pragma pack`, or `alignas`. Ocean has the same controls as field modifiers, and a struct that uses them passes by value just as the C struct does.
+@table
+C | Ocean
+`struct __attribute__((packed)) S { … }` | `pack struct S { … }`
+a member with `__attribute__((packed))` | `pack name T;`
+`alignas(16)` or `aligned(16)` on a member | `align(16) name T;`
+`#pragma pack(2)` | `pack align(2)` on each field that moves
+unnamed padding bytes | a blank field `_ buffer<u8, N>;`
+```code
+// check: run
+// expect: 5 8
+package main;
+
+import "io";
+
+pack struct Wire { kind u8; id u32; }
+
+struct Padded { tag u8; _ buffer<u8, 3>; value i32; }
+
+func main() {
+    io.Println(sizeof(Wire), sizeof(Padded));
+}
+```
+@after
+`Wire` has no padding, so it occupies 5 bytes, as the packed C struct would. `Padded` writes out the 3 bytes C would insert after `tag` anyway; blank fields are mostly useful for reproducing padding a C struct names explicitly, such as `reserved` arrays. The types page explains the modifiers.
+@links
+Packed and aligned fields -> /docs/language/types/#section-pack-align
+
+--- bitfields | Bitfields and opaque structs
+Ocean structs can have bitfields, and `ocean cgen` reproduces C bitfield records with packed bitfields and blank padding bits. A struct with bitfields cannot be passed by value, though: pass a pointer to it instead.
+
+A struct C only uses through pointers, or one whose fields you don't need, can be declared opaque. Give it the C size with a sized buffer, raised to the C alignment if needed, and only ever handle pointers to it.
+```code
+package main;
+
+struct File { _opaque u8; }      // never created in Ocean, only pointed to
+
+extern *File fopen(buffer<const i8> path, buffer<const i8> mode);
+extern i32 fclose(*File file);
+
+func main() {
+    file := extern.fopen("/dev/null\0".data, "r\0".data);
+    if ((file -> int) != 0) extern.fclose(file);
+}
+```
+
+--- anonymous | Nested and anonymous members
+C structs often contain an unnamed union or struct. Ocean has anonymous struct and union types that you can use as a field's type, so the layout matches without inventing a name.
+```code
+package main;
+
+struct Event {
+    kind i32;
+    data union { key i32; position struct { x f32; y f32; }; };
+}
+
+func main() {
+    e := Event{kind: 1};
+    e.data.position.x = 2.5;
+}
+```
+@after
+C11 anonymous members, whose fields C reaches as `e.key` directly, get a field name in Ocean. `ocean cgen` names them `anon1`, `anon2`, and so on.
+
+--- mirrors | Struct declarations in several packages
+When two packages declare the same C function, their declarations must agree. For struct parameters, that means each package may declare its own copy of the struct, as long as the copies mirror each other: the same name, the same kind (struct or union, packed or not), and fields with the same names, modifiers, and types. Pointer-like parameters always agree with each other, since C sees one pointer.
+
+=== c-interop/callbacks-and-variables
+group: C interop
+title: Function pointers and C variables
+desc: Pass Ocean functions to C as callbacks, call C function pointers, and read and write C global and thread-local variables.
+
+--- extern-func-types | C function pointer types
+`extern func(P...) R` is the type of a C function pointer: a plain code address, called with the C calling convention. Its parameters and result follow the same rules as an `extern func` definition: C scalars, pointers, buffers, other `extern func` types, and C-compatible structs, with at most one result (write `void` or leave it out for none).
+
+Values come from three places. `&extern.name` gives the address of a C function or `extern func` declared in the package, C hands them over as results, fields, or globals, and `->` converts a raw pointer or integer into one.
+
+--- callbacks | Passing an Ocean function to C
+To give C a callback, write it as an `extern func` and pass `&extern.name`. Here `qsort` from the C library sorts an Ocean array with an Ocean comparison function.
+```code
+// check: run
+// expect: [1 2 4 5]
+package main;
+
+import "io";
+
+extern void qsort(*void base, uint count, uint size, extern func(*const void, *const void) i32 compare);
+
+extern func ascending(a *const void, b *const void) i32 {
+    x := *(a -> (*const i32));
+    y := *(b -> (*const i32));
+    return x < y ? -1 : (x > y ? 1 : 0);
+}
+
+func main() {
+    values := []i32{5, 1, 4, 2};
+    extern.qsort(values.data, len(values) -> uint, sizeof(i32) -> uint, &extern.ascending);
+    io.Println(values);
+}
+```
+@after
+C may call the function from any thread, including threads C created. The function runs ordinary Ocean code there (allocation, `defer`, and `recover` all work), but such a thread is not an Ocean thread, so the parts of the `threads` package that need the calling thread's ID panic. Ordinary Ocean closures (`func(...)` values) cannot be passed to C; only `extern func`s can.
+
+--- calling | Calling a function pointer
+Call a value of an `extern func` type like any function: `f(args)`. The arguments are passed exactly as for an extern call. Calling a null function pointer panics, as calling an uninitialized function value does.
+```code
+// check: run
+// expect: 9
+package main;
+
+import "io";
+
+extern i32 abs(i32 value);
+
+func apply(f extern func(i32) i32, value i32) i32 {
+    return f(value);
+}
+
+func main() {
+    io.Println(apply(&extern.abs, -9));
+}
+```
+@after
+For `->`, an `extern func` type behaves as a raw pointer: it converts to and from any pointer, unsized buffer, or integer, which is how you would use the result of `dlsym`. Converting it to an unrelated pointer type is unchecked, just as a cast in C is. Function pointer types are identical when their parameter and result types are, compare with `==`, and convert automatically to `*void`.
+
+--- variables | C global variables
+`extern T name;` declares a global variable that C defines. Use it as `extern.name`: read it, assign it, and take its address, which is a `*T`. Ocean doesn't manage its memory. `export extern` shares the declaration with other packages, just as it does for functions.
+```code
+// check: run
+// expect: 0
+package main;
+
+import "io";
+
+extern i32 opterr;
+
+func main() {
+    extern.opterr = 0;
+    io.Println(extern.opterr);
+}
+```
+@after
+The variable's type must be a C type: a scalar, a pointer, an `extern func` type, a C-compatible struct, or a sized `buffer<T, N>` for a C array. Because a variable shares C's storage instead of passing a copy, its struct may also have bitfields, but Ocean doesn't check that they are placed where C places them; `ocean cgen` arranges them to match. If the variable holds a function pointer, `extern.name(args)` calls through it. Declare a variable C defines as `const` with `extern const T name;`: Ocean code can read it but not assign it, and its address is a read-only `*const T`.
+
+--- thread-local | Thread-local variables
+`extern thread_local T name;` declares a C `_Thread_local` variable. Each thread reads, writes, and takes the address of its own instance. Every declaration of the variable must agree on `thread_local`.
+
+WebAssembly modules cannot import C variables at all, thread-local or not.
+
+--- macros | Variables that are really macros
+Some well-known C "variables" are macros, so there is no symbol to declare. glibc defines `errno` as `(*__errno_location())`, and macOS defines `stdin` as `__stdinp`. Declare the function or variable behind the macro instead, using target blocks where platforms differ.
+```code
+package main;
+
+import "io";
+
+target linux { extern *i32 __errno_location(); }
+target macos { extern *i32 __error(); }
+
+func errno() i32 {
+    target linux { return *extern.__errno_location(); }
+    target macos { return *extern.__error(); }
+    return 0;
+}
+
+func main() {
+    io.Println(errno());
+}
+```
+@after
+`ocean cgen` does this for you: it turns such a macro into an accessor function named after it with a `_ptr` suffix, such as `Errno_ptr()`, which returns a pointer to the variable.
+@links
+Target blocks -> /docs/language/packages-and-imports/#section-target-blocks
+
+=== c-interop/calling-ocean
+group: C interop
+title: Calling Ocean from C
+desc: Export Ocean functions with extern func, build a library and its C header, and link one or more Ocean libraries into a C program.
+
+--- extern-func | Exporting a function to C
+Ocean names its functions internally (a function `double` in a package becomes a symbol like `ocean.__pkg0_double`) and passes them a hidden argument, so C cannot call them directly. An `extern func` is an Ocean function compiled under its exact name with the C calling convention: `extern func double(...)` produces a C symbol called `double` that any C code can declare and call.
+
+An `extern func` uses the C calling convention, so Ocean code calls it the same way it calls C: with the `extern.` prefix, even inside its own package (where no `extern` declaration is needed). Calling it by its bare name, or using it as a function value, is an error.
+```code
+// check: run
+// expect: 2.50 42 84
+package main;
+
+import "io";
+
+// The behavior lives in an ordinary Ocean function that other packages and tests can use.
+func Behavior(x, y i32) i32 {
+    return x + y;
+}
+
+// Thin wrappers export it to C under these exact names.
+extern func half(arg i32) float {
+    return arg->float / 2;
+}
+
+extern func double(x i32) i32 {
+    return Behavior(x, x);
+}
+
+func main() {
+    io.Println(extern.half(5), extern.double(21), extern.double(extern.double(21)));
+}
+```
+@after
+The idiomatic style is the one above: keep the behavior in a normal Ocean function and make the `extern func` a thin layer that adapts it to C. An `extern func` is not visible to other packages, even when capitalized, unless it is declared `export extern func`. Other packages then call it as `pkg.name(...)` with the C calling convention. Another package can also reach any `extern func` through its C symbol, with a matching `extern` declaration such as `extern i32 double(i32 x);`.
+
+--- rules | What can cross the boundary
+An `extern func` cannot be a method, generic, or variadic, and has at most one result. Its parameters and result must be types C understands.
+@table
+Allowed | Not allowed
+`bool` and every float type C has | `string` (take a `buffer<i8>` instead)
+integers of 8, 16, 32, 64, or 128 bits | arrays, dynamic arrays, maps, enums
+pointers, including `*void` and `*const T` | interfaces and function values
+unsized `buffer<T>` (received as a C pointer) | structs that are not C-compatible
+`extern func` types and C-compatible structs and unions | more than one result
+
+--- names | Naming extern funcs
+The name of an `extern func` is a global C symbol, so the compiler rejects names that would clash. Those are another `extern func` with the same name, `main` and `init`, names starting with `oc_` or `ocean_` (the Ocean runtime's), names C reserves (starting with `__`, or with `_` and a capital letter), and C functions that the compiler, the runtime, or a standard package you use relies on, such as `exit`, `memcpy`, `malloc`, `free`, `getenv`, and `write`.
+@note
+The compiler cannot see other C code linked into your program. If another object file defines the same symbol, linking fails, but a function of the same name in a shared library (including the C library) is silently replaced for the whole program. Choose distinctive names, for example with a library prefix.
+
+--- library | Building a library for C
+Any package that is not `main` builds into a library object with `ocean build`. Its `extern func`s are the library's C entry points. Add `--header` to also write a C header that declares them.
+```code
+package mathlib;
+
+struct Point { x f64; y f64; }
+
+offset := 100;
+
+func Behavior(x, y i32) i32 {
+    return x + y + offset->i32;
+}
+
+extern func mathlib_add(x, y i32) i32 {
+    return Behavior(x, y);
+}
+
+extern func mathlib_mid(a, b Point) Point {
+    return Point{(a.x + b.x) / 2, (a.y + b.y) / 2};
+}
+```
+
+--- build-library | Building the object and header
+Build the package, writing the header next to the object, then link the object into a C program like any other.
+```code Terminal
+ocean build --header mathlib.h -o mathlib.o .
+clang main.c mathlib.o -o app
+```
+@after
+Without `-o`, the object is named after the package, `mathlib.o`. The generated `mathlib.h` uses `<stdint.h>` and `<stdbool.h>` types, wraps its declarations in `extern "C"` for C++, and defines every C-compatible struct the functions pass, so C code can use `struct Point` directly.
+
+--- use-from-c | Using the library from C
+Include the generated header and call the functions. Calling `mathlib_add(1, 2)` returns `103`, which shows that the library's global variable was initialized before `main` ran.
+```code C
+#include <stdio.h>
+#include "mathlib.h"
+
+int main(void) {
+    struct Point m = mathlib_mid((struct Point){0, 0}, (struct Point){4, 2});
+    printf("%d %.1f %.1f\n", mathlib_add(1, 2), m.x, m.y);   /* 103 2.0 1.0 */
+}
+```
+
+--- header | The generated header
+`ocean build --header out.h` (also `-h out.h` or `--header=out.h`) declares the `extern func`s of every package in the build except the standard library. Pointers to types C cannot spell become `void *`, and `*const T` becomes `const T *`. Each struct is tagged with its Ocean name, prefixed with its package name (`pkg_Name`) when another package's struct already took the name. A parameter named with a C keyword is left unnamed.
+
+--- initialization | Initialization and the main thread
+A library initializes its packages (setting up global variables) exactly once, from a load-time constructor, so it is done before the C program's `main` starts, or before `dlopen` returns for a shared object. If C calls an `extern func` even earlier, for example from its own load-time constructor, that call runs the initialization first. Package initialization may itself call the library's `extern func`s, which see the globals set up so far. A call from another thread that arrives before initialization has finished stops the process with a fatal error, so don't start threads that call into the library from a C constructor.
+
+A library called from C has no Ocean `main`, which has a few consequences. `os.Args()` holds the host program's command line where the platform makes it available (Linux, macOS, and Windows; it is empty on WebAssembly). The thread that runs the load-time constructor, normally the C program's main thread, is the one the threads runtime treats as the main thread, and calling `threads.Return()` from an `extern func` running on it ends the whole process. A panic that reaches the outermost Ocean frame of a C call stops the process, as it would in `main`.
+
+--- several-libraries | Several Ocean libraries in one program
+Each Ocean library carries a private copy of the Ocean runtime, and its object file exports only its `extern func`s. Several Ocean libraries therefore link into one C program side by side, each with its own heap, globals, and threads runtime. Values move between them only through C.
+
+To build a library this way, the compiler merges the program and the runtime with `llvm-link` and hides everything but the `extern func`s with `opt`, using the LLVM tools next to Clang or on your `PATH`. Without those tools, a library for Linux has its other symbols made local with `llvm-objcopy` (or `objcopy`) instead. On other targets the build prints a note that the library cannot share a C program with another Ocean library.
+
+--- executables | Extern funcs in executables
+A `main` package can define `extern func`s too, for example as callbacks. In a dynamically linked executable they are also placed in the dynamic symbol table, so shared objects the program loads at run time, and `dlsym`, can find them. The executable's other symbols are not exported. On WebAssembly each `extern func` is exported from the module under its name.
+
+=== c-interop/linking
+group: C interop
+title: Linking C libraries
+desc: Add C libraries to a build with link in ocean.mod or -ldflags, link your own C objects, and handle platform differences.
+
+--- automatic | What is linked automatically
+Every program is linked with the C library, so functions such as `puts`, `malloc`, and `qsort` need only a declaration. The compiler also adds what the standard library needs: libffi for C variadic calls whose arguments are only known at run time, the threads runtime when a program uses threads, and libcurl for `net/http`. Any other library has to be named.
+
+--- mod-link | Naming libraries in ocean.mod
+A `link` line in `ocean.mod` adds inputs to the final link of every executable that uses a package of the module, whether directly or through other modules. It is the way to make a binding package bring its library along.
+```code ocean.mod
+module example.com/zlib
+
+ocean 0.1
+
+link z
+
+link (
+    libs/helpers.o
+    vendor/libfoo.a
+)
+```
+@after
+Each word is either a library name, passed to the linker as `-l<name>` (`link z` links zlib), or a file inside the module: a path containing `/`, or ending in `.o`, `.obj`, `.a`, `.lib`, `.so`, `.dylib`, `.bc`, or `.ll`, relative to the module root. A file must exist and stay inside the module. Linker options (anything starting with `-`) are rejected, so a dependency can add libraries and its own objects, but cannot otherwise change how your program is linked.
+
+The compiler orders inputs so that static archives resolve in a single pass: they come after the program's object, and every package's libraries come before those of the packages it depends on. When a module's packages sit on both sides of another module in the import graph, its libraries are listed again around that module's. To make one library come after another that needs it, list it again: `link support consumer support`. An object file is linked whole wherever it appears, so it is listed only once. A library build ignores `link` lines, because the program that links the library links them.
+
+--- ldflags | Libraries for one build
+To add libraries for a single build, pass linker flags with `-ldflags`. `-lname` links a library and `-Ldir` adds a directory to search; `-l name` and `-L dir` also work. These come after the modules' `link` inputs.
+```code Terminal
+ocean build -ldflags "-lz -L/opt/zlib/lib" -o app .
+ocean run -ldflags "-lsqlite3" .
+```
+
+--- own-c-code | Linking your own C code
+To call C you wrote yourself, compile it to an object or archive and list it in `ocean.mod`. Since the path is relative to the module, the object travels with the module to everyone who depends on it.
+```code Terminal
+clang -c -O2 csrc/helpers.c -o libs/helpers.o
+ocean build -o app .
+```
+@after
+`link` also accepts LLVM bitcode and IR files (`.bc`, `.ll`). For several targets, build an object per target and select the right one at link time, or, for small functions, translate a `static inline` C function with `ocean cgen`, which embeds it as per-target assembly so there is nothing extra to link.
+
+--- platforms | Platform differences
+C declarations often differ between platforms: a function exists only on Linux, a type has a different size on Windows, or a variable is a macro on macOS. Put such declarations in target blocks, which hold code for some targets only and can declare the same name differently in each.
+```code
+package main;
+
+target linux, macos { extern i32 getpid(); }
+target windows { extern i32 _getpid(); }
+
+func pid() i32 {
+    target linux, macos { return extern.getpid(); }
+    target windows { return extern._getpid(); }
+    return 0;
+}
+
+func main() {
+    pid();
+}
+```
+@after
+`ocean check --all-targets` checks a package once for every supported target, so code in every target block gets checked, without needing any target toolchain.
+@links
+Target blocks -> /docs/language/packages-and-imports/#section-target-blocks
+
+--- static | Static linking and WebAssembly
+`ocean build --static` links the executable statically, which needs static versions of every C library it uses (including those named by `link`). On WebAssembly there is no C library to link against: functions the module does not define are imported from the `env` module, and the JavaScript host must supply them.
+@links
+WebAssembly -> /docs/tooling/webassembly/
+
+=== c-interop/cgen
+group: C interop
+title: Generating bindings with ocean cgen
+desc: Translate C headers into an Ocean package with ocean cgen: what it generates, its options, multi-target output, and what it leaves out.
+
+--- overview | What cgen does
+`ocean cgen` reads C headers and writes an Ocean source file that declares the library's interface: its structs, unions, typedefs, enums, constant macros, global variables, and functions. The output is meant to be checked in and used as a package, so the rest of your program calls the library through ordinary imports.
+
+Clang is the source of truth. cgen asks Clang for the declarations and types, the preprocessor for macros, and probe programs for constant values and struct layouts, so no C is parsed by hand and the result matches what your C compiler sees.
+
+--- quick-start | Binding zlib
+Create a package directory for the bindings and run cgen on the header. A system header can be named the way `#include` names it.
+```code Terminal
+mkdir zlib
+ocean cgen -p zlib -o zlib/zlib.oc zlib.h
+```
+@after
+Then add `link z` to your `ocean.mod`, so every program that uses the package links zlib.
+
+--- using | Using the bindings
+Import the generated package like any other package in your module.
+```code
+// check: skip
+package main;
+
+import "io";
+import "example.com/app/zlib";
+
+func main() {
+    text := "hello hello hello hello hello";
+    bound := zlib.compressBound(len(text) -> u64);
+    out := [bound -> int]u8;
+    size := bound;
+    status := zlib.compress(out.data, &size, text.data -> buffer<const u8>, len(text) -> u64);
+    if (status != zlib.Z_OK) panic "compress failed";
+    io.Println(len(text), "bytes became", size);
+}
+```
+@after
+Functions and global variables keep their C names (`zlib.compress`). Types and constants are capitalized so that they are exported (`zlib.Z_OK`, `zlib.Z_stream`).
+
+--- options | Options
+@table
+Option | Effect
+`-o file.oc` | Write to this file instead of standard output
+`-p name` | Package name of the output (default: from the header's name)
+`--raw` | Keep every C name and export nothing: plain `extern` declarations, for use inside one package
+`--targets list` | Generate for several targets at once (see below)
+`-I dir`, `-isystem dir` | Add an include directory or a system include directory, as for Clang
+`-D name[=value]`, `-U name` | Define or undefine a macro before reading the headers
+@after
+The headers come last, as file paths or as system header names such as `zlib.h` or `SDL2/SDL.h`. cgen refuses to write `-o` over one of the headers it reads, even through a link. It prints usage with `ocean cgen --help`.
+
+--- coverage | Which declarations are translated
+cgen translates the declarations in the headers you name. A header given as a path also covers the other headers in its directory. A system header named with a directory (`SDL2/SDL.h`) covers that directory, and one named without (`zlib.h`) covers only itself, plus the `bits/` headers it includes. A header with no declarations of its own, such as glibc's `poll.h`, which only includes `sys/poll.h`, covers the headers it includes. In headers covered this way, names reserved to the C implementation (`__x`, `_X`) are left out.
+
+Types the covered headers use from other headers are translated as needed. A struct used only through pointers becomes an opaque type, and other typedefs resolve to their underlying types.
+
+--- output | What the output looks like
+Here is part of the zlib output:
+```code
+// check: skip
+// Code generated by "ocean cgen -p zlib -o zlib/zlib.oc zlib.h"; DO NOT EDIT.
+// Generated for x86_64-linux; regenerate with --targets for other targets.
+
+package zlib;
+
+// struct internal_state is incomplete in C: use it only through pointers
+struct Internal_state { _opaque u8; }
+
+struct Z_stream_s {
+    next_in buffer<u8>;
+    avail_in u32;
+    total_in u64;
+    msg buffer<i8>;
+    state *Internal_state;
+    zalloc Alloc_func;
+    opaque *void;
+    // …
+}
+
+type Z_stream = Z_stream_s;
+type Z_streamp = *Z_stream_s;
+
+Z_OK: const i32 = 0;
+
+export extern buffer<const i8> zlibVersion();
+export extern i32 deflate(Z_streamp strm, i32 flush);
+
+func DeflateInit(strm Z_streamp, level i32) i32 { return extern.deflateInit_(strm, level, ZLIB_VERSION.data, sizeof(Z_stream) -> i32); }
+
+// Not translated:
+//   macro zlib_version: a string constant that is not a literal (concatenated macros are not evaluated)
+```
+@after
+The trailing `Not translated` comment lists everything cgen skipped and why, so you can see at a glance what you might need to declare by hand.
+
+--- types | How C types are translated
+C integer and float types map by their size on the target, as listed on the C types page; `long` becomes `i32` on Windows and WebAssembly. `char *` becomes `buffer<i8>` and `void *` becomes `*void`. A pointer to a const type (`const char *`, `const void *`, `const T *`, or through a typedef of a const type) becomes the read-only `buffer<const i8>`, `*const void`, or `*const T`. A const pointer such as `char *const` does not make its pointee const. Function pointers become `extern func` types, or `*void` when they are variadic or can't be expressed. Arrays become `buffer<T, N>`, and an array with no size becomes `buffer<T, 1>` with a comment. Typedefs become aliases (`type T = U;`).
+
+`__int128` becomes `varint(128)`, `_Float16` and `__fp16` become `f16`, `__bf16` becomes `bf16`, and `_Float128` becomes `f128`. `long double` becomes the target's long double type (`f80`, `f128`, or `f64`), and `float _Complex`, `double _Complex`, and `long double _Complex` become `complex64`, `complex128`, and `complex<T>` of the target's long double. A struct holding a `long double` wider than `double` is usable only through pointers. A `va_list` becomes the type the target gives it.
+@links
+C types in Ocean -> /docs/c-interop/types/
+
+--- records | Structs and unions
+A struct or union whose layout Ocean can reproduce gets its fields, placed at the offsets Clang reports. Where `packed` or `aligned` attributes or `#pragma pack` move a field, it gets `pack` or `align(n)`. A record C aligns more strictly than its fields gets `align(n)` on its first field, and blank `_ buffer<u8, N>` fields fill any other gaps. Such structs pass by value as C passes them, so functions that take or return them are translated.
+
+A C union becomes an Ocean `union`. An unnamed struct or union inside a record becomes an anonymous `struct { … }` or `union { … }` field, and a C11 anonymous member gets the field name `anon1`, `anon2`, and so on.
+
+Records with bitfields get their fields too. Each bitfield becomes a packed bitfield, the bits C skips become blank padding bitfields, and cgen checks every bitfield's offset against Clang's layout. A record Ocean cannot lay out the same way becomes an opaque struct with the C size. Functions that pass records with bitfields or opaque storage by value are not translated.
+
+--- constants | Enums and constant macros
+Enum constants, and object-like macros whose value is an integer, float, or string constant, become `const` globals of their C type: `Z_OK: const i32 = 0;`. An enum type becomes an alias of the integer type Clang gives it on the target, and its constants have that type. String constants must be literals (adjacent literals are joined). A `long double` constant keeps its full precision.
+
+A wide string macro (`L"x"`, `u"x"`, `U"x"`) becomes a constant buffer of its code units, including the terminating zero: `W: const buffer<i32, 2> = {120, 0};` for a `wchar_t` string on Linux. Copy it into a variable to pass it to C.
+
+--- macros | Function-like macros
+A function-like macro whose body is a single call of a translated function becomes an exported Ocean function that makes the call. zlib's `deflateInit(strm, level)` expands to a call of `deflateInit_` with the version string and struct size filled in, so cgen writes:
+```code
+// check: skip
+func DeflateInit(strm Z_streamp, level i32) i32 { return extern.deflateInit_(strm, level, ZLIB_VERSION.data, sizeof(Z_stream) -> i32); }
+```
+@after
+The parameters take the types of the parameters they are passed to. The call's other arguments may be numbers, strings, `NULL`, other translated constants, and casts or `sizeof` of C types. A macro that calls a variadic function, passes a computed expression, or leaves a parameter without a type is listed as not translated. Other function-like macros, such as `MIN(a, b)` or `FD_SET`, are not translated; write them as Ocean functions.
+
+A macro that stands for a variable, such as glibc's `errno` (`(*__errno_location())`) or macOS's `stdin` (`__stdinp`), becomes an accessor function that returns a pointer to it, named after the macro with a `_ptr` suffix: `Errno_ptr()`.
+
+--- functions | Functions and globals
+Each function the library links becomes an `export extern` declaration, called from other packages under its C name (`zlib.deflate(...)`); no wrappers are generated. Global variables become `export extern` variables, thread-local ones `export extern thread_local`, and const ones `export extern const`.
+
+A function or global C binds to a different symbol with an asm label (glibc's `scanf` is `__isoc99_scanf`) keeps the label. One whose C name is an Ocean keyword or type name, such as `match` or `string`, is declared with an underscore appended (`match_`), and an `asm("...")` label naming its C symbol.
+
+--- static-inline | Static inline functions
+Many modern C APIs define small functions as `static inline` in the header, so the library has no symbol for them. cgen compiles each one for the target with Clang and embeds the resulting machine code as an `asm` block in an exported Ocean function of the same name, inside a target block. `static inline double scale(double x)` becomes `func Scale(x f64) f64`, with nothing extra to link.
+
+Variadic inline functions, and all inline functions on WebAssembly, are listed as not translated. A `static` variable inside such a function keeps one instance per Ocean program.
+
+--- naming | How names are chosen
+Functions and variables keep their C names. Types and constants are capitalized to export them (`z_stream` becomes `Z_stream`), choosing names that don't collide with the exported functions and variables. Typedef names are chosen before struct, union, and enum tags. A tag whose leading underscores would collide when stripped keeps them, and if nothing else names it, it gets an `S` prefix instead (`struct _Foo` next to `typedef int Foo;` becomes `struct S_Foo`).
+
+With `--raw`, cgen keeps every C name as it is and declares functions and globals with plain `extern`, so the output is for use inside a single package.
+
+--- targets | Generating for several targets
+By default, cgen generates for the build target (your machine, or the `OCOS`/`OCARCH` target). C headers differ between platforms, so a package meant to build everywhere should be generated for every target with `--targets`. cgen then writes declarations that are the same everywhere once, and puts the rest in target blocks.
+```code Terminal
+ocean cgen --targets installed -p zlib -o zlib/zlib.oc zlib.h
+ocean cgen --targets x86_64-linux,aarch64-macos,x86_64-windows -o sdl.oc SDL2/SDL.h
+```
+@after
+`--targets` takes a list of targets, or `native` (every native target), `all` (native targets and WebAssembly), or `installed` (every target whose C headers are available). Generated names are the same on every target: a name that collides on any target is renamed on all of them.
+
+--- headers | Headers for other targets
+Each target needs its C headers, but only the headers: a sysroot with just the C library's headers is enough. cgen looks in the host's own headers (for the host target), the managed toolchain for that target (installed with `ocean target`), `OCEAN_SYSROOT`, and system cross toolchains.
+
+cgen refuses a target whose `<stdlib.h>` cannot be found, or is found only in the host's include directories, rather than letting Clang quietly use the host's headers for another platform. `OCEAN_SYSROOT` applies to every target and is checked the same way; `OCEAN_SYSROOT=/` selects the host's headers. On a Debian or Ubuntu host, `libc6-dev:<arch>` (multiarch) provides a target's headers, and the `libc6-dev-<arch>-cross` packages are found next to `gcc-<arch>-linux-gnu`, or with `OCEAN_SYSROOT=/usr/<arch>-linux-gnu`, which cgen suggests when it refuses.
+@links
+Managing target toolchains -> /docs/tooling/cli/#section-targets
+
+--- limits | Limitations
+Some C cannot be expressed in Ocean, and cgen lists it in the `Not translated` comment instead: function-like macros other than function aliases, macros whose value is computed rather than a literal, declarations using vector types, variadic `static inline` functions, `static inline` functions that share writable static variables, functions passing records with bitfields or GNU empty structs by value, and functions whose calling-convention attribute changes how C calls them on the target (such as `ms_abi` outside Windows, or `vectorcall`). Ocean always calls C functions with the target's default convention. Records C aligns to more than 4096 bytes keep a comment, because an Ocean variable of that type may be less aligned than C expects.

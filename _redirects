@@ -1,0 +1,4 @@
+# Copied into the Cloudflare assets _redirects by @sveltejs/adapter-cloudflare.
+# The C interop page moved into its own documentation group.
+/docs/language/c-interop /docs/c-interop/calling-c/ 301
+/docs/language/c-interop/ /docs/c-interop/calling-c/ 301

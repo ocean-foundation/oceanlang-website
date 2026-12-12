@@ -158,6 +158,10 @@ Type | Description
 `varint(n)`, `varuint(n)` | Signed or unsigned integer of exactly `n` bits, from 1 to 8,388,608
 `float`, `f64` | 64-bit (double-precision) floating point
 `f32` | 32-bit (single-precision) floating point
+`f16`, `bf16` | 16-bit floating point: IEEE half precision, and bfloat16
+`f128` | 128-bit (quadruple-precision) floating point
+`f80` | x87 80-bit extended precision (x86 targets only)
+`complex<T>`, `complex64`, `complex128` | Complex number with real and imaginary parts of float type `T`
 `bool` | `true` or `false`
 `string` | Immutable sequence of bytes, usually UTF-8 text
 
@@ -210,6 +214,51 @@ To store an integer variable in a float variable (or the reverse), cast it expli
 
 A floating-point literal takes the expected width. For example, `depth: f32 = 1.5;` uses `f32`, and `depth := 1.5;` infers `float` (`f64`). An `f32` value widens to `float` automatically. Narrowing an already-typed `f64` value requires a cast.
 
+--- float-types | Other float widths
+Besides `f32` and `float`, Ocean has the float types C libraries and machine learning code use. `f16` is IEEE half precision (C's `_Float16`) and `bf16` is bfloat16 (C's `__bf16`): both take 2 bytes. Their arithmetic is done in `f32` and each result is rounded back to 16 bits. `f128` is IEEE quadruple precision (C's `_Float128`) on every target, and `f80` is the x87 80-bit extended format, which exists only on x86 targets. Both take 16 bytes. They use the hardware where it has them (x87 for `f80`) and software routines from the C toolchain otherwise.
+```code
+// check: run
+// expect: 0.33 1.10 16
+// expect: 0.333333333333333333333333333333333317
+package main;
+
+import "io";
+
+func main() {
+    third: f128 = 1;
+    third /= 3;                 // computed with 113 bits of precision
+    small: f16 = 0.1;
+    io.Println(third, small + 1, sizeof(f128));
+    io.Println(io.FormatFloat128(third));
+}
+```
+@after
+Mixing two float types gives the wider one, so `f16` with `f32` is `f32` and `float` with `f128` is `f128`. `f16` with `bf16` gives `f32`, which holds both exactly. An untyped literal next to an `f80` or `f128` value takes that type and keeps its full precision, so `x: f128 = 0.1;` is the `f128` closest to 0.1, not the `float` 0.1 widened.
+
+`io.Println` prints every float type with two decimal places, as it does `float`. To see all the digits, use the `io.FormatFloat` function for the type, such as `io.FormatFloat128`, and parse text back with the matching `io.ParseFloat` function. `f80` exists only on x86 targets, so code that uses it belongs in a `target x86_64` block if the package also builds elsewhere.
+
+--- complex | Complex numbers
+`complex<T>` is a complex number whose real and imaginary parts have the float type `T` (any float type except `bf16`). `complex128` is `complex<float>` and `complex64` is `complex<f32>`. Build one with `complex(re, im)` and take it apart with `real(z)` and `imag(z)`.
+```code
+// check: run
+// expect: -4.00 3.00 true
+// expect: (1.50+2.00i)
+package main;
+
+import "io";
+
+func main() {
+    a := complex(3.0, 4.0);         // complex128: 3 + 4i
+    b := a * complex(0.0, 1.0);     // multiply by i
+    io.Println(real(b), imag(b), a == complex(3.0, 4.0));
+    io.Println(a / 2.0);
+}
+```
+@after
+`+`, `-`, `*`, `/`, and unary `-` work on two complex numbers of the same type, or on a complex number and a value of its part type, which counts as a number with no imaginary part. `==` and `!=` compare both parts; complex numbers have no ordering. A real literal assigned to a complex variable becomes its real part, so `z: complex128 = 2.5;` is `2.5 + 0i`. Convert between complex types with `->`, which also turns a real value into a complex one.
+
+A complex number is the built-in struct `struct complex<T> { re T; im T; }`, so its fields `re` and `im` are visible and it can be a map key. `io.Println` prints it as `(re+imi)`, such as `(1.50-2.00i)`, and the `math/cmplx` package has square roots, logarithms, powers, and trigonometry for `complex128`. It is laid out and passed exactly like C's `double _Complex` and the other C complex types.
+
 --- casts | Casting with ->
 An explicit conversion is written `value -> Type`. Casting a float to an integer truncates toward zero and saturates on `NaN` (yielding `0`), infinities, and out-of-range values to the destination type's minimum or maximum. Casting a number to `bool` tests whether it is nonzero. When the target type is more than a single name, such as a pointer type or a type from another package, put it in parentheses: `raw -> (*int)`, `value -> (pkg.ID)`.
 ```code
@@ -251,11 +300,35 @@ Raw pointers (`*T`, `*void`) and unsized buffers (`buffer<T>`) are non-nullable:
 A variable declared outside any function is a global. It is visible in every file of its package, and exported to other packages if its name is capitalized. Globals are set up before `main` runs: first every global receives its default value, then their initializers run. Packages you import are initialized before your package. Within a package, files are processed in filename order and globals in the order they are declared.
 
 Because of this order, an initializer that reads a global declared later sees that global's default value, not its eventual value. Give such globals explicit types.
-@note
-Ocean has no constant declarations yet. Standard-library values such as `math.Pi` and `time.Second` are ordinary exported globals that are treated as constants by convention: don't assign to them.
+
+--- const | Constant globals
+Write `const` before a global's type to make it immutable: `MaxUsers: const int = 100;`. A const global needs an initializer, and nothing can change it afterwards. Assigning it, incrementing it, appending to it, deleting from it, freeing it, or calling a pointer-receiver method on it are all compile errors. The same goes for every part it holds by value: a field of a const struct, an element of a const array, or an entry of a const map.
+```code
+// check: run
+// expect: 101 lin 200
+package main;
+
+import "io";
+
+MaxUsers: const int = 100;
+Names: const []string = {"ada", "lin"};
+Capacity: const int = MaxUsers * 2;
+
+func main() {
+    count := MaxUsers;        // a copy, and an ordinary mutable int
+    count++;
+    io.Println(count, " ", Names[1], " ", Capacity);
+}
+```
+@after
+Reading a const global gives an ordinary value, so `count` above is a mutable `int`. Taking a const global's address gives a read-only pointer (`*const int`), which the memory page describes. Const is shallow: if a const struct holds a pointer, what the pointer points at can still be changed.
+
+`const` is only allowed on globals and `extern` variables. Locals and parameters are copies, so const would protect nothing the caller can see. The standard library declares its fixed values this way, such as `math.Pi`, `time.Second`, and `os.ModeDir`, so assigning to one is a compile error.
 
 --- sizeof | sizeof
 `sizeof(Type)` gives the number of bytes a type occupies, including any padding. `sizeof(value)` works out the size from the expression's type without evaluating the expression, so `sizeof(next())` never calls `next`. For example, `sizeof(int)` is `8` and `sizeof(bool)` is `1`.
+
+`sizeof` of a type with a fixed layout is a constant, so it can size an array or buffer anywhere a constant length is needed, as in `raw: buffer<u8, sizeof(Header)>;`. The collections page lists the other constant lengths.
 
 === language/operators
 group: Language guide
