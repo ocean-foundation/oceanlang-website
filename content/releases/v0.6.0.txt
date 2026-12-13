@@ -1,0 +1,44 @@
+=== v0.6.0
+This release introduces Ocean's unified `@` attribute system and `ocean migrate`. Modifiers that previously used contextual keywords or filename conventions—packing, alignment, visibility, C symbol labels, thread-local externs, conditional compilation, and unit tests—are now written consistently as compiler-checked `@` attributes, joined by new attributes for SIMD vector and transparent ABIs, foreign calling conventions, inlining, and deprecation warnings.
+
+To keep existing code building during the transition, all older pre-attribute forms remain accepted in v0.6.0 with compile-time deprecation warnings and can be upgraded automatically with `ocean migrate v0.6.0`. They will be removed in v0.6.1.
+
+The [attributes guide](/docs/language/attributes/) covers every attribute and its rules.
+
+### Attributes & language
+- **Unified `@` attribute syntax:** compiler-checked attributes (`@name` and `@name(args)`) prefix declarations, struct fields, enum variants, target blocks, and supported type forms, living in their own namespace separate from ordinary identifiers.
+- **Visibility overrides (`@export` and `@private`):** override default capitalization and `extern` visibility on top-level declarations, methods, `extern` and `extern func` declarations, enum variants, and named struct fields. Marking a struct field `@private` prevents external packages from reading, writing, addressing, or passing it in composite literals while keeping empty and partial keyed literals valid.
+```ocean
+struct Box {
+    Label string;
+    @private secret int;
+}
+```
+- **Conditional compilation (`@target`):** `@target(selectors)` now attaches directly to `package` (replacing `_native.oc` and `_wasm.oc` file suffixes), `import`, top-level declarations, and `{ … }` blocks at file or statement scope.
+- **Record and field layout (`@pack`, `@align(n)`):** `@pack` and `@align(n)` work on both fields and whole `struct`/`union` records. Record-level `@align(n) struct` raises a record's alignment and size without moving its fields, cleanly matching C's distinction between struct-level and field-level alignment (including on AArch64 Linux).
+- **ABI control (`@abi`):** `@abi("vector")` marks a struct of uniform primitive numeric lanes (8, 16, 32, or 64 bytes) to pass and return like Clang's `vector_size` across Ocean and C calls. `@abi("transparent")` marks a single-field struct to pass identically to its inner field with zero ABI overhead.
+```ocean
+@abi("vector")
+struct Vec4 { x, y, z, w f32; }
+
+@abi("transparent")
+struct Handle { raw *void; }
+```
+- **Foreign symbols, calling conventions, and thread-locals:** `@symbol("...")` replaces trailing `asm("...")` on `extern` declarations and also works on `extern func` definitions; `@callconv("...")` selects supported foreign calling conventions on `extern`, `extern func`, and `extern func` types; `@thread_local` replaces `extern thread_local`.
+- **Inlining and deprecation warnings:** `@inline("always")` and `@inline("never")` attach LLVM inlining hints to functions, methods, and `extern func`s. `@deprecated` and `@deprecated("message")` emit compile-time warnings at every reference to a deprecated declaration, method, field, or enum variant.
+- **Explicit test markers (`@test`):** mark any top-level function taking `*testing.T` in a `_test.oc` file with `@test` to register it with `ocean test`—test names no longer have to begin with `Test`.
+
+### Tooling & migration
+- **`ocean migrate v0.6.0`:** rewrites legacy `pack`, `align(n)`, `export extern`, `extern thread_local`, trailing `asm("...")`, `target` blocks, `_native.oc`/`_wasm.oc` suffixes, and `TestXxx` functions to `@` attributes in place while preserving comments and formatting.
+```text
+ocean migrate v0.6.0 ./...
+```
+- **`ocean cgen` and `--header`:** emit `@export`, `@symbol("...")`, `@thread_local`, `@pack`, record-level and field-level `@align(n)`, `@abi("vector")` typedefs, `@abi("transparent")` unwrapping, and `@callconv` annotations cleanly in generated bindings and C headers.
+
+### Standard library
+- **`reflect`:** `reflect.Field` gains `Exported bool`, reporting `false` for struct fields marked `@private` while keeping all fields visible to reflection.
+- **`encoding/json`:** `json.Marshal` now honors `field.Exported` alongside uppercase field names, omitting `@private` fields even when capitalized.
+- All standard library packages have been migrated to v0.6.0 `@` attributes with zero deprecation warnings.
+
+### Deprecations (removed in v0.6.1)
+- Legacy `pack struct`/`pack union`/`pack` fields, `align(n)` fields, `export extern` / `export extern func`, `extern thread_local`, trailing `asm("...")` on `extern`, `target ... { ... }` blocks, `_native.oc`/`_wasm.oc` file suffixes without `@target(...) package`, and unattributed `func TestXxx(t *testing.T)` test functions still compile in v0.6.0 with deprecation warnings and will be removed in v0.6.1. Run `ocean migrate v0.6.0 ./...` to update existing projects.
