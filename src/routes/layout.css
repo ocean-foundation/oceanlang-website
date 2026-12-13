@@ -1409,6 +1409,7 @@ pre {
 	--tk-typeparam: #27babf;
 	--tk-param: #a8acdf;
 	--tk-namespace: #79a0cd;
+	--tk-attr: #c6b868;
 }
 
 [data-theme='light'] .code-block {
@@ -1424,6 +1425,7 @@ pre {
 	--tk-typeparam: #00707b;
 	--tk-param: #4b3fa3;
 	--tk-namespace: #22578a;
+	--tk-attr: #8c6d00;
 }
 
 .code-block pre,
@@ -1508,6 +1510,10 @@ pre {
 
 .tk-namespace {
 	color: var(--tk-namespace);
+}
+
+.tk-attr {
+	color: var(--tk-attr);
 }
 
 .tk-variable,

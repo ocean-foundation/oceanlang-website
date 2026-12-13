@@ -10,10 +10,10 @@
 
 export type Token = { value: string; kind: string };
 
-const keywords = new Set(['package', 'import', 'func', 'return', 'struct', 'enum', 'interface', 'type', 'if', 'else', 'for', 'range', 'switch', 'case', 'default', 'match', 'break', 'continue', 'fallthrough', 'goto', 'panic', 'defer', 'extern', 'asm', 'mixed', 'as', 'forward']);
+const keywords = new Set(['package', 'import', 'func', 'return', 'struct', 'union', 'enum', 'interface', 'type', 'const', 'if', 'else', 'for', 'range', 'switch', 'case', 'default', 'match', 'break', 'continue', 'fallthrough', 'goto', 'panic', 'defer', 'extern', 'asm', 'mixed', 'as', 'forward']);
 const constants = new Set(['true', 'false', 'null']);
-const builtinTypes = new Set(['int', 'i64', 'i32', 'i16', 'i8', 'uint', 'u64', 'u32', 'u16', 'u8', 'float', 'f64', 'f32', 'bool', 'string', 'any', 'void', 'buffer', 'array', 'map', 'varint', 'varuint']);
-const builtinFunctions = new Set(['len', 'make', 'new', 'free', 'delete', 'zero', 'sizeof', 'recover']);
+const builtinTypes = new Set(['int', 'i64', 'i32', 'i16', 'i8', 'uint', 'u64', 'u32', 'u16', 'u8', 'float', 'f64', 'f32', 'f16', 'bf16', 'f80', 'f128', 'complex', 'complex64', 'complex128', 'bool', 'string', 'any', 'void', 'buffer', 'array', 'map', 'varint', 'varuint']);
+const builtinFunctions = new Set(['len', 'make', 'new', 'free', 'delete', 'zero', 'sizeof', 'recover', 'real', 'imag']);
 const builtinEnums = new Set(['Result', 'Optional']);
 const standardPackages = new Set(['io', 'os', 'exec', 'json', 'http', 'term', 'tui', 'math', 'mem', 'time', 'threads', 'sync', 'reflect', 'testing']);
 // Exported standard-library globals that are used as constants.
@@ -21,7 +21,7 @@ const knownConstants = new Set(['Pi', 'E', 'Ln2', 'Sqrt2', 'Nanosecond', 'Micros
 const number = /^(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/;
 const operatorChars = /^[+\-*/%=!<>&|^~?:]+/;
 
-type Lexeme = { value: string; kind: 'comment' | 'string' | 'char' | 'raw' | 'number' | 'word' | 'op' | 'punct' | 'space' };
+type Lexeme = { value: string; kind: 'comment' | 'string' | 'char' | 'raw' | 'number' | 'attr' | 'word' | 'op' | 'punct' | 'space' };
 
 function lexOcean(source: string): Lexeme[] {
  const out: Lexeme[] = [];
@@ -52,6 +52,9 @@ function lexOcean(source: string): Lexeme[] {
    const end = source.indexOf('`', i + 1);
    j = end === -1 ? source.length : end + 1;
    kind = 'raw';
+  } else if (c === '@' && i + 1 < source.length && /[A-Za-z_]/.test(source[i + 1])) {
+   j = i + 1 + /^[A-Za-z0-9_]+/.exec(source.slice(i + 1))![0].length;
+   kind = 'attr';
   } else if (/[A-Za-z_À-￿]/.test(c)) {
    j = i + /^[A-Za-z0-9_À-￿]+/.exec(rest)![0].length;
    kind = 'word';
@@ -188,6 +191,18 @@ function highlightOcean(source: string): Token[] {
   }
   return close;
  }
+ // Skip one or more leading attributes (`@name` or `@name(...)`) starting at m.
+ function skipAttrs(m: number, limit: number): number {
+  while (m < limit && at(m)?.kind === 'attr') {
+   m++;
+   if (m < limit && val(m) === '(') {
+    const close = matching(m);
+    if (close === -1 || close >= limit) break;
+    m = close + 1;
+   }
+  }
+  return m;
+ }
  // Mark field names declared in a struct or record body `{ a, b int; c string; }`.
  function markFields(open: number) {
   const close = matching(open);
@@ -196,6 +211,11 @@ function highlightOcean(source: string): Token[] {
   for (let m = open + 1; m < close; m++) {
    const v = val(m)!;
    if (v === ';') { atStart = true; continue; }
+   if (atStart && at(m)!.kind === 'attr') {
+    const after = skipAttrs(m, close);
+    m = after - 1;
+    continue;
+   }
    if (atStart && at(m)!.kind === 'word' && !builtinTypes.has(v)) {
     // Names run until the first token that is neither a name nor a comma.
     let n = m;
@@ -220,7 +240,7 @@ function highlightOcean(source: string): Token[] {
     if (val(m + 1) === 'as' && at(m + 2)) packages.add(val(m + 2)!);
     else packages.add(name);
    }
-  } else if ((v === 'struct' || v === 'enum' || v === 'interface' || v === 'type') && at(k + 1)?.kind === 'word') {
+  } else if ((v === 'struct' || v === 'union' || v === 'enum' || v === 'interface' || v === 'type') && at(k + 1)?.kind === 'word') {
    const name = next!;
    userTypes.add(name);
    if (v === 'enum') enumTypes.add(name);
@@ -234,7 +254,7 @@ function highlightOcean(source: string): Token[] {
     for (let p = m + 1; p < close; p++) if (paramDecl.has(p)) { paramDecl.delete(p); fieldDecl.add(p); params.delete(val(p)!); }
     m = close + 1;
    }
-   if (v === 'struct' && val(m) === '{') markFields(m);
+   if ((v === 'struct' || v === 'union') && val(m) === '{') markFields(m);
    if (v === 'interface' && val(m) === '{') {
     const close = matching(m);
     for (let p = m + 1; p < close; p++) {
@@ -244,14 +264,23 @@ function highlightOcean(source: string): Token[] {
    if (v === 'enum' && val(m) === '{') {
     // Variants, and record-variant fields.
     const close = matching(m);
+    let atVariant = true;
     for (let p = m + 1; p < close; p++) {
-     if (at(p)!.kind === 'word' && (val(p - 1) === '{' || val(p - 1) === ',') && p - 1 >= m) {
+     if (val(p) === ',') { atVariant = true; continue; }
+     if (atVariant && at(p)!.kind === 'attr') {
+      p = skipAttrs(p, close) - 1;
+      continue;
+     }
+     if (atVariant && at(p)!.kind === 'word') {
       fieldDecl.add(-p - 1); // marker: variant declaration, handled below
+      atVariant = false;
       if (val(p + 1) === '{') { markFields(p + 1); p = matching(p + 1); }
       else if (val(p + 1) === '(') p = matching(p + 1);
-     }
+     } else atVariant = false;
     }
    }
+  } else if ((v === 'struct' || v === 'union') && next === '{') {
+   markFields(k + 1);
   } else if (v === 'func') {
    let m = k + 1;
    if (val(m) === '(') {
@@ -274,11 +303,11 @@ function highlightOcean(source: string): Token[] {
      }
     }
    }
-  } else if (v === 'extern' && next !== '.') {
-   // extern ResultType name(ParamType name, ...);
+  } else if (v === 'extern' && next !== '.' && next !== 'func') {
+   // extern ResultType name(ParamType name, ...); or extern T name;
    let m = k + 1;
-   while (m < sig.length && !(at(m)!.kind === 'word' && val(m + 1) === '(')) m++;
-   if (m < sig.length) {
+   while (m < sig.length && val(m) !== ';' && !(at(m)!.kind === 'word' && val(m + 1) === '(')) m++;
+   if (m < sig.length && val(m) !== ';') {
     funcDecl.add(m);
     const close = matching(m + 1);
     for (let p = m + 2; p < close; p++) {
@@ -356,6 +385,7 @@ function highlightOcean(source: string): Token[] {
   const next = val(k + 1);
   if (l.kind === 'number') { kinds[idx] = 'number'; continue; }
   if (l.kind === 'char') { kinds[idx] = 'string'; continue; }
+  if (l.kind === 'attr') { kinds[idx] = 'attr'; continue; }
   if (l.kind === 'op') { kinds[idx] = isGenericOpen(k) || (v === '>' && matchingBack(k) !== -1 && at(matchingBack(k) - 1)?.kind === 'word' && val(matchingBack(k)) === '<') ? 'punct' : 'operator'; continue; }
   if (l.kind !== 'word') continue;
 
