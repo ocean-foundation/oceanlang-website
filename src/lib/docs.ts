@@ -378,7 +378,7 @@ export const docs: Doc[] = [
         "text": "Besides `f32` and `float`, Ocean has the float types C libraries and machine learning code use. `f16` is IEEE half precision (C's `_Float16`) and `bf16` is bfloat16 (C's `__bf16`): both take 2 bytes. Their arithmetic is done in `f32` and each result is rounded back to 16 bits. `f128` is IEEE quadruple precision (C's `_Float128`) on every target, and `f80` is the x87 80-bit extended format, which exists only on x86 targets. Both take 16 bytes. They use the hardware where it has them (x87 for `f80`) and software routines from the C toolchain otherwise.",
         "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    third: f128 = 1;\n    third /= 3;                 // computed with 113 bits of precision\n    small: f16 = 0.1;\n    io.Println(third, small + 1, sizeof(f128));\n    io.Println(io.FormatFloat128(third));\n}",
         "note": "",
-        "after": "Mixing two float types gives the wider one, so `f16` with `f32` is `f32` and `float` with `f128` is `f128`. `f16` with `bf16` gives `f32`, which holds both exactly. An untyped literal next to an `f80` or `f128` value takes that type and keeps its full precision, so `x: f128 = 0.1;` is the `f128` closest to 0.1, not the `float` 0.1 widened.\n\n`io.Println` prints every float type with two decimal places, as it does `float`. To see all the digits, use the `io.FormatFloat` function for the type, such as `io.FormatFloat128`, and parse text back with the matching `io.ParseFloat` function. `f80` exists only on x86 targets, so code that uses it belongs in a `target x86_64` block if the package also builds elsewhere."
+        "after": "Mixing two float types gives the wider one, so `f16` with `f32` is `f32` and `float` with `f128` is `f128`. `f16` with `bf16` gives `f32`, which holds both exactly. An untyped literal next to an `f80` or `f128` value takes that type and keeps its full precision, so `x: f128 = 0.1;` is the `f128` closest to 0.1, not the `float` 0.1 widened.\n\n`io.Println` prints every float type with two decimal places, as it does `float`. To see all the digits, use the `io.FormatFloat` function for the type, such as `io.FormatFloat128`, and parse text back with the matching `io.ParseFloat` function. `f80` exists only on x86 targets, so code that uses it belongs in a `@target(x86_64)` block if the package also builds elsewhere."
       },
       {
         "id": "complex",
@@ -698,9 +698,16 @@ export const docs: Doc[] = [
       {
         "id": "exports",
         "title": "Exported and private names",
-        "text": "A top-level name that starts with an uppercase letter is exported: other packages can use it. Anything else is private to its package. In the example above, `greeting.Message` is usable from `main`, but `greeting.name` is not. The rule applies to every kind of declaration: functions, globals, types, struct fields, methods, interfaces, aliases, and enums.",
-        "code": "",
-        "note": ""
+        "text": "By default, top-level functions, globals, types, methods, and enum variants whose names start with an uppercase letter are exported, and lowercase ones are private to their package. Struct fields are exported by default so callers can read and construct them, while `extern` and `extern func` declarations are package-private by default regardless of capitalization.\n\nThe `@export` and `@private` attributes override these defaults on top-level declarations, methods, `extern` and `extern func` declarations, enum variants, and named struct fields. Marking a struct field `@private` hides it from other packages: external callers cannot read, write, address, or pass it in a composite literal, though empty literals (`T{}`) and keyed literals that omit private fields still work and zero-initialize them. Marking a lowercase function `@export` exports it without renaming it, and `@private` hides an uppercase declaration inside its package.",
+        "code": "// file: ocean.mod\nmodule example.com/app\n\nocean 0.1\n// file: vault/vault.oc\npackage vault;\n\nstruct Box {\n    Label string;\n    @private secret int;\n}\n\nfunc Open(label string, secret int) Box {\n    return Box{Label: label, secret: secret};\n}\n\nfunc (b Box) Value() int {\n    return b.secret;\n}\n// file: main.oc\npackage main;\n\nimport \"io\";\nimport \"example.com/app/vault\";\n\nfunc main() {\n    b := vault.Open(\"answer\", 42);\n    io.Println(b.Value());\n}",
+        "note": "",
+        "after": "`@export` and `@private` control Ocean package visibility only; they do not change C or linker symbol linkage. Combining both on the same declaration is a compile error, and neither is allowed on union fields or anonymous-record fields.",
+        "links": [
+          {
+            "label": "Attributes",
+            "href": "/docs/language/attributes/"
+          }
+        ]
       },
       {
         "id": "import-forms",
@@ -757,11 +764,21 @@ export const docs: Doc[] = [
       },
       {
         "id": "target-blocks",
-        "title": "Target blocks",
-        "text": "Some code only makes sense on certain platforms: a C function that exists only on Linux, a path separator, a page size. A target block, `target selectors { … }`, holds code that is compiled only for the targets it selects. At file scope it holds declarations and imports; inside a function, statements.",
-        "code": "package main;\n\nimport \"io\";\n\ntarget linux, macos { kind := \"unix-like\"; }\ntarget windows { kind := \"windows\"; }\ntarget wasm { kind := \"webassembly\"; }\n\nfunc main() {\n    io.Println(kind);\n    target !windows {\n        // statements for every target except Windows\n    }\n}",
+        "title": "Conditional compilation with @target",
+        "text": "Some code only makes sense on certain platforms: a C function that exists only on Linux, a path separator, a page size. `@target(selectors)` selects code for matching targets only. Attach it to a `package` declaration to select the whole file, to an `import` or top-level declaration, or to a grouping block `@target(selectors) { … }` at file scope or inside a function.",
+        "code": "package main;\n\nimport \"io\";\n\n@target(linux, macos) { kind := \"unix-like\"; }\n@target(windows) { kind := \"windows\"; }\n@target(wasm) { kind := \"webassembly\"; }\n\nfunc main() {\n    io.Println(kind);\n    @target(!windows) {\n        // statements for every target except Windows\n    }\n}",
         "note": "",
-        "after": "A selector is an architecture (`x86_64`, `aarch64`, `riscv64`, or `wasm`), an operating system (`linux`, `macos`, `windows`, or `js`), an exact pair such as `aarch64/linux`, or `native` for every target except WebAssembly. A block applies when any of its positive selectors matches the target and none of its `!` selectors does, so `target linux, macos, !aarch64` means Linux or macOS, but not on AArch64.\n\nTarget blocks open no scope: the contents of a block that applies belong to the surrounding file or function, as if written there. That is why `kind` above is visible in `main`, and why two blocks that never apply together can declare the same name. A block that doesn't apply must still parse, but is dropped before names are resolved, so it can use functions and types that only exist on its targets. Blocks can be nested.\n\nSince most builds only check the blocks for one target, run `ocean check --all-targets` to check a package once for every supported target, without needing their toolchains."
+        "after": "A selector is an architecture (`x86_64`, `aarch64`, `riscv64`, or `wasm`), an operating system (`linux`, `macos`, `windows`, or `js`), an exact pair such as `aarch64/linux`, or `native` for every target except WebAssembly. `@target` applies when any of its positive selectors matches the target (or it has none) and none of its `!` selectors does, so `@target(linux, macos, !aarch64)` means Linux or macOS, but not on AArch64.\n\nTarget blocks open no scope: the contents of a block that applies belong to the surrounding file or function, as if written there. That is why `kind` above is visible in `main`, and why two blocks that never apply together can declare the same name. Code that doesn't apply must still parse (with valid attribute and selector syntax), and is dropped before imports and names are resolved, so it can use functions and types that only exist on its targets. Blocks can be nested.\n\nSince most builds only check the code for one target, run `ocean check --all-targets` to check a package once for every supported target, without needing their toolchains.",
+        "links": [
+          {
+            "label": "Attributes",
+            "href": "/docs/language/attributes/"
+          },
+          {
+            "label": "Platform-specific files",
+            "href": "/docs/tooling/packages/#section-target-files"
+          }
+        ]
       }
     ]
   },
@@ -1107,11 +1124,21 @@ export const docs: Doc[] = [
       },
       {
         "id": "pack-align",
-        "title": "Packed and aligned fields",
-        "text": "Normally each field starts at the next offset that is a multiple of its alignment, and the struct's size is rounded up to its largest alignment, as in C. Two field modifiers change this. `pack` gives a field alignment 1, so it starts right after the previous field, with no padding. `align(n)` raises a field's alignment to at least `n`, a power of two from 1 to 4096, and `pack align(n)` sets it to exactly `n`. Writing `pack struct` (or `pack union`) packs every field.",
-        "code": "package main;\n\nimport \"io\";\n\nstruct Header { tag u8; pack length u32; align(16) body buffer<u8, 16>; }\npack struct Wire { kind u8; id u64; }\nstruct Line { align(64) counter int; }\n\nfunc main() {\n    h: Header;\n    h.length = 7;\n    h.length += 1;\n    io.Println(sizeof(Header), \" \", sizeof(Wire), \" \", sizeof(Line), \" \", h.length);\n}",
+        "title": "Packed and aligned records and fields",
+        "text": "Normally each field starts at the next offset that is a multiple of its alignment, and the struct's size is rounded up to its largest alignment, as in C. Two attributes change this. `@pack` on a field gives it alignment 1, so it starts right after the previous field with no padding. `@align(n)` on a field raises its placement alignment to at least `n`, a power of two from 1 to 4096, and `@pack @align(n)` sets it to exactly `n`.\n\nBoth attributes also apply to a whole `struct` or `union`. `@pack struct` packs every immediate field (without recursing into nested records). `@align(n) struct` raises the record's overall alignment to at least `n` and rounds its size up to match without moving its internal fields, which is distinct from aligning the first field.",
+        "code": "package main;\n\nimport \"io\";\n\nstruct Header { tag u8; @pack length u32; @align(16) body buffer<u8, 16>; }\n@pack struct Wire { kind u8; id u64; }\nstruct Line { @align(64) counter int; }\n@pack @align(16) struct Packet { tag u8; value u32; }\n\nfunc main() {\n    h: Header;\n    h.length = 7;\n    h.length += 1;\n    io.Println(sizeof(Header), \" \", sizeof(Wire), \" \", sizeof(Line), \" \", sizeof(Packet), \" \", h.length);\n}",
         "note": "",
-        "after": "In `Header`, `length` sits at offset 1 instead of 4, and `body` starts at 16. `Wire` has no padding at all. These match GCC and Clang's `packed` and `aligned(n)` attributes, which is what they are mainly for: matching the layout of C structs, file formats, and network packets. A struct's alignment is its largest field alignment, so `align(n)` also aligns every variable, element, and allocation of the struct. Heap allocations are aligned to 16 bytes, or to the allocated type's alignment when that is larger, so only values of over-aligned types pay for the extra space.\n\nA packed field may have any type. A field placed below its natural alignment can be read, written, and updated with `+=` or `++` directly, but it has no usable address: `&h.length`, calling a pointer-receiver method on it, and converting a sized buffer stored in it to a pointer, or passing it to a sized-buffer parameter, are compile errors. A pointer to the whole struct is fine. Deferring `append`, `delete`, or `free` on a packed field is also an error; copy it to a local first.\n\n`pack` and `align(n)` on a bitfield apply to the storage unit it shares with its neighbors: `struct { c u8; pack a i32 : 20; }` stores `a` in the 3 bytes after `c`. `pack` and `align` are only modifiers in this position, so fields can still be named `pack` or `align`."
+        "after": "In `Header`, `length` sits at offset 1 instead of 4, and `body` starts at 16. `Wire` has no padding at all. `Packet` has alignment and size 16 while `value` still sits at offset 1. These match GCC and Clang's `packed` and `aligned(n)` attributes on members and records, which is what they are mainly for: matching the layout of C structs, file formats, and network packets. Heap allocations are aligned to 16 bytes, or to the allocated type's alignment when that is larger, so only values of over-aligned types pay for the extra space.\n\nA packed field may have any type. A field whose guaranteed alignment is below its natural alignment can be read, written, and updated with `+=` or `++` directly, but it has no usable address: `&h.length`, calling a pointer-receiver method on it, and converting a sized buffer stored in it to a pointer, or passing it to a sized-buffer parameter, are compile errors. A pointer to the whole struct is fine. Deferring `append`, `delete`, or `free` on a packed field is also an error; copy it to a local first.\n\n`@pack` and `@align(n)` on a bitfield apply to the storage unit it shares with its neighbors: `struct { c u8; @pack a i32 : 20; }` stores `a` in the 3 bytes after `c`. Because attributes live in the `@name` namespace, `pack` and `align` remain ordinary identifiers for variables and fields.",
+        "links": [
+          {
+            "label": "Attributes",
+            "href": "/docs/language/attributes/"
+          },
+          {
+            "label": "Matching packed and aligned layouts in C",
+            "href": "/docs/c-interop/structs/#section-layout"
+          }
+        ]
       },
       {
         "id": "defined-types",
@@ -1483,6 +1510,126 @@ export const docs: Doc[] = [
     ]
   },
   {
+    "slug": "language/attributes",
+    "group": "Language guide",
+    "title": "Attributes",
+    "description": "Attach compiler-checked @attributes to control visibility, targets, memory layout, C ABI, inlining, deprecations, and tests.",
+    "sections": [
+      {
+        "id": "syntax",
+        "title": "Attribute syntax",
+        "text": "Attributes attach compiler-checked metadata and modifiers to declarations, struct fields, enum variants, target blocks, and specific type forms. Every attribute starts with `@` followed directly by its name (no space or comment in between), with optional parenthesized compile-time arguments: `@pack`, `@align(16)`, `@deprecated(\"use NewName\")`.\n\nAttributes come before the construct they modify, in any order, and may sit on the line above it. Omit parentheses when an attribute takes no arguments (`@export()`, for example, is a syntax error). Unknown attributes, wrong argument counts or types, unsupported subjects, duplicates, and conflicting pairs such as `@export` with `@private` are all compile errors.",
+        "code": "package main;\n\nimport \"io\";\n\n@abi(\"vector\")\nstruct Vec4 {\n    x, y, z, w f32;\n}\n\n@inline(\"always\")\nfunc sum(v Vec4) f32 {\n    return v.x + v.y + v.z + v.w;\n}\n\nfunc main() {\n    v := Vec4{1, 2, 3, 4};\n    io.Println(sizeof(Vec4), sum(v) -> int);\n}",
+        "note": "",
+        "after": "Attribute names live in their own namespace, separate from ordinary identifiers, so words like `pack`, `align`, `export`, `target`, and `test` remain free for variables, functions, and fields."
+      },
+      {
+        "id": "reference",
+        "title": "Built-in attributes",
+        "text": "",
+        "code": "",
+        "note": "",
+        "after": "On a struct field whose type is an anonymous record, attributes before the field name modify the field (`@align(16) first struct { x i32; };`), while attributes before `struct` or `union` modify the anonymous type itself (`second @align(16) struct { x i32; };`).",
+        "table": {
+          "headers": [
+            "Attribute",
+            "Valid subjects",
+            "Effect"
+          ],
+          "rows": [
+            [
+              "`@export`, `@private`",
+              "Top-level declarations, methods, `extern`, `extern func`, named struct fields, enum variants",
+              "Override package visibility"
+            ],
+            [
+              "`@target(selectors)`",
+              "`package`, top-level declarations, imports, `{ … }` blocks",
+              "Compile only for matching targets"
+            ],
+            [
+              "`@pack`",
+              "`struct`, `union`, record fields",
+              "Pack fields to alignment 1"
+            ],
+            [
+              "`@align(n)`",
+              "`struct`, `union`, record fields",
+              "Raise alignment to at least `n` (power of 2, 1–4096)"
+            ],
+            [
+              "`@abi(\"vector\" | \"transparent\")`",
+              "`struct` (named or anonymous)",
+              "Pass as a SIMD vector or transparently as its single field"
+            ],
+            [
+              "`@symbol(\"name\")`",
+              "`extern`, `extern func`",
+              "Bind or define an exact assembler-level symbol name"
+            ],
+            [
+              "`@callconv(\"conv\")`",
+              "`extern`, `extern func` declarations and types",
+              "Select the foreign calling convention (`\"c\"`, etc.)"
+            ],
+            [
+              "`@thread_local`",
+              "`extern` global variables",
+              "Bind a C `_Thread_local` variable"
+            ],
+            [
+              "`@inline(\"always\" | \"never\")`",
+              "Functions, methods, `extern func`",
+              "Force or prevent LLVM inlining"
+            ],
+            [
+              "`@deprecated`, `@deprecated(\"msg\")`",
+              "Top-level declarations, methods, `extern`, `extern func`, named record fields, enum variants",
+              "Emit a compile-time warning on every use"
+            ],
+            [
+              "`@test`",
+              "Top-level functions in `_test.oc` files",
+              "Mark a function as a unit test for `ocean test`"
+            ]
+          ]
+        }
+      },
+      {
+        "id": "abi",
+        "title": "ABI attributes: @abi(\"vector\") and @abi(\"transparent\")",
+        "text": "`@abi(\"vector\")` marks a struct of identical primitive numeric lanes (`i8`–`u64`, `f16`, `bf16`, `f32`, or `f64`) with a power-of-two lane count (`>= 2`) and total size of 8, 16, 32, or 64 bytes. The struct keeps its ordinary named fields (`v.x`, `v.y`, …), takes Clang's vector alignment for `T __attribute__((vector_size(S)))`, and is passed and returned as a vector across both Ocean and C calls (including when nested in outer structs, unions, or buffers).\n\n`@abi(\"transparent\")` marks a single-field struct so it has the exact size, alignment, and passing convention of its inner field across both Ocean and C calls. It is useful for strongly typed wrapper structs that must have zero ABI overhead at C boundaries.",
+        "code": "",
+        "note": ""
+      },
+      {
+        "id": "inline-deprecated",
+        "title": "Inlining and deprecation warnings",
+        "text": "`@inline(\"always\")` and `@inline(\"never\")` attach LLVM's `alwaysinline` or `noinline` hint to a function, method, or `extern func`.\n\n`@deprecated` and `@deprecated(\"message\")` warn at compile time whenever another declaration refers to the marked function, type, variable, field, method, or enum variant, pointing at the use site and including the optional message. References inside the deprecated declaration itself, or inside another `@deprecated` declaration, do not warn.",
+        "code": "@deprecated(\"use ComputeV2 instead\")\nfunc Compute(x int) int {\n    return x * 2;\n}",
+        "note": "",
+        "links": [
+          {
+            "label": "Exported and private names",
+            "href": "/docs/language/packages-and-imports/#section-exports"
+          },
+          {
+            "label": "Conditional compilation",
+            "href": "/docs/language/packages-and-imports/#section-target-blocks"
+          },
+          {
+            "label": "Packed and aligned records",
+            "href": "/docs/language/types/#section-pack-align"
+          },
+          {
+            "label": "Migrating older syntax",
+            "href": "/docs/tooling/cli/#section-migrate"
+          }
+        ]
+      }
+    ]
+  },
+  {
     "slug": "language/inline-assembly",
     "group": "Language guide",
     "title": "Inline assembly",
@@ -1640,18 +1787,18 @@ export const docs: Doc[] = [
       {
         "id": "asm-labels",
         "title": "Binding a different C symbol",
-        "text": "Some C functions are not linked under the name the header uses. glibc's `scanf`, for example, is really the symbol `__isoc99_scanf`, because the header redirects it with an asm label. Ocean declarations can do the same: add `asm(\"symbol\")` after the parameter list, and the declaration is called by its Ocean name but links to that symbol.",
-        "code": "package main;\n\nextern i32 print_line(buffer<const i8> text) asm(\"puts\");\n\nfunc main() {\n    extern.print_line(\"hello\\0\".data);\n}",
+        "text": "Some C functions are not linked under the name the header uses. glibc's `scanf`, for example, is really the symbol `__isoc99_scanf`, because the header redirects it with an asm label. Ocean declarations can do the same: prefix the declaration with `@symbol(\"name\")`, and the declaration is called by its Ocean name but links to that symbol.",
+        "code": "package main;\n\n@symbol(\"puts\")\nextern i32 print_line(buffer<const i8> text);\n\nfunc main() {\n    extern.print_line(\"hello\\0\".data);\n}",
         "note": "",
-        "after": "The label is used exactly as written. The target's C symbol prefix is not added, so on macOS, where C symbols start with an underscore, you write `asm(\"_puts\")`. Labels also let you call a C function whose name is an Ocean keyword or type name, such as `match` or `string`: declare it as `match_` with `asm(\"match\")`. Two declarations that bind the same symbol must agree, however they are named."
+        "after": "The label is used exactly as written. The target's C symbol prefix is not added, so on macOS, where C symbols start with an underscore, you write `@symbol(\"_puts\")`. `@symbol` also lets you call a C function whose name is an Ocean keyword or type name, such as `match` or `string`: declare it as `match_` with `@symbol(\"match\")`. `@symbol` works on `extern func` definitions as well to define an exact assembler-level symbol name. Two declarations that bind the same symbol must agree, however they are named."
       },
       {
         "id": "export-extern",
         "title": "Sharing declarations between packages",
-        "text": "Without anything extra, externs are private to their package. Put `export` before `extern` to make the declaration a member of its package under its C name, whatever its capitalization. Other packages then call it as `pkg.name(...)`, with the C calling convention, exactly as the declaring package uses `extern.name(...)`.",
-        "code": "// file: ocean.mod\nmodule example.com/app\n\nocean 0.1\n// file: clib/clib.oc\npackage clib;\n\nexport extern i32 abs(i32 value);\n// file: main.oc\npackage main;\n\nimport \"io\";\nimport \"example.com/app/clib\";\n\nfunc main() {\n    io.Println(clib.abs(-3));\n}",
+        "text": "Without anything extra, externs are private to their package. Put `@export` before `extern` to make the declaration a member of its package under its C name, whatever its capitalization. Other packages then call it as `pkg.name(...)`, with the C calling convention, exactly as the declaring package uses `extern.name(...)`.",
+        "code": "// file: ocean.mod\nmodule example.com/app\n\nocean 0.1\n// file: clib/clib.oc\npackage clib;\n\n@export extern i32 abs(i32 value);\n// file: main.oc\npackage main;\n\nimport \"io\";\nimport \"example.com/app/clib\";\n\nfunc main() {\n    io.Println(clib.abs(-3));\n}",
         "note": "",
-        "after": "This is how binding packages work: one package declares a C library's interface with `export extern`, and the rest of the program imports it. `ocean cgen` generates such packages. Inside its own package an exported extern is still only `extern.name`, so `export extern void free(*void p);` does not hide the built-in `free` there. An exported extern is not reachable through a dot import."
+        "after": "This is how binding packages work: one package declares a C library's interface with `@export extern`, and the rest of the program imports it. `ocean cgen` generates such packages. Inside its own package an exported extern is still only `extern.name`, so `@export extern void free(*void p);` does not hide the built-in `free` there. An exported extern is not reachable through a dot import."
       }
     ]
   },
@@ -1842,7 +1989,11 @@ export const docs: Doc[] = [
             ],
             [
               "`struct` with `packed` or `aligned(n)`",
-              "a struct with `pack` and `align(n)` fields"
+              "a struct with `@pack` and `@align(n)` on the record or fields"
+            ],
+            [
+              "vector type `T __attribute__((vector_size(S)))`",
+              "a struct with `@abi(\"vector\")`"
             ]
           ]
         },
@@ -1874,8 +2025,8 @@ export const docs: Doc[] = [
         "title": "What makes a struct C-compatible",
         "text": "A struct is C-compatible when it has at least one field and every field is one of these:",
         "code": "",
-        "note": "On AArch64 Linux, a struct of at most 16 bytes that `align(n)` on its fields makes 16-byte aligned cannot be passed by value as a parameter or variadic argument. C passes such a struct differently depending on whether the `aligned` attribute is on a field or on the whole struct, and Ocean can't tell which one the C side used. It can still be a result. Pass a pointer to it instead.",
-        "after": "Strings, fixed arrays `[N]T`, dynamic arrays, maps, interfaces, function values, enums, bitfields, empty structs, and structs with value parameters are rejected, and the error names the offending field. A struct owns nothing that C could see, so it is copied byte for byte into and out of the call. Generic struct instances qualify when their fields do.\n\nA C-compatible struct can also be a variadic argument, passed as C passes it to a variadic function. Calls whose arguments are only known at run time (forwarding `...any`) go through libffi, which only understands naturally laid-out structs: a union, or a struct with `pack`, `align(n)`, or blank fields that move a field from its natural offset, is a compile error as a fixed parameter there and a panic as a forwarded argument. Pass a pointer to such a struct instead.",
+        "note": "",
+        "after": "Strings, fixed arrays `[N]T`, dynamic arrays, maps, interfaces, function values, enums, bitfields, empty structs, and structs with value parameters are rejected, and the error names the offending field. A struct owns nothing that C could see, so it is copied byte for byte into and out of the call. Generic struct instances qualify when their fields do.\n\nA C-compatible struct can also be a variadic argument, passed as C passes it to a variadic function. Calls whose arguments are only known at run time (forwarding `...any`) go through libffi, which only understands naturally laid-out structs: a union, or a struct with `@pack`, `@align(n)`, `@abi(\"vector\")`, or blank fields that move a field from its natural offset, is a compile error as a fixed parameter there and a panic as a forwarded argument. Pass a pointer to such a struct instead.",
         "table": {
           "headers": [
             "Allowed field",
@@ -1921,11 +2072,11 @@ export const docs: Doc[] = [
       },
       {
         "id": "layout",
-        "title": "Matching packed and aligned layouts",
-        "text": "C code often changes a struct's layout with `__attribute__((packed))`, `aligned(n)`, `#pragma pack`, or `alignas`. Ocean has the same controls as field modifiers, and a struct that uses them passes by value just as the C struct does.",
-        "code": "package main;\n\nimport \"io\";\n\npack struct Wire { kind u8; id u32; }\n\nstruct Padded { tag u8; _ buffer<u8, 3>; value i32; }\n\nfunc main() {\n    io.Println(sizeof(Wire), sizeof(Padded));\n}",
+        "title": "Matching packed, aligned, and vector layouts",
+        "text": "C code often changes a struct's layout or ABI with `__attribute__((packed))`, `aligned(n)`, `vector_size(S)`, `#pragma pack`, or `alignas`. Ocean has matching attributes (`@pack`, `@align(n)`, `@abi(\"vector\")`, and `@abi(\"transparent\")`), and structs that use them pass by value just as the C types do—including on AArch64 Linux, where record-level `@align(16) struct` and field-level `@align(16)` follow C's distinct ABI rules.",
+        "code": "package main;\n\nimport \"io\";\n\n@pack struct Wire { kind u8; id u32; }\n\nstruct Padded { tag u8; _ buffer<u8, 3>; value i32; }\n\n@align(16) struct Aligned { tag u8; value i32; }\n\nfunc main() {\n    io.Println(sizeof(Wire), sizeof(Padded), sizeof(Aligned));\n}",
         "note": "",
-        "after": "`Wire` has no padding, so it occupies 5 bytes, as the packed C struct would. `Padded` writes out the 3 bytes C would insert after `tag` anyway; blank fields are mostly useful for reproducing padding a C struct names explicitly, such as `reserved` arrays. The types page explains the modifiers.",
+        "after": "`Wire` has no padding, so it occupies 5 bytes, as the packed C struct would. `Padded` writes out the 3 bytes C would insert after `tag` anyway; blank fields are mostly useful for reproducing padding a C struct names explicitly, such as `reserved` arrays. `Aligned` keeps `value` at offset 4 while raising the record's alignment and size to 16.",
         "table": {
           "headers": [
             "C",
@@ -1934,19 +2085,31 @@ export const docs: Doc[] = [
           "rows": [
             [
               "`struct __attribute__((packed)) S { … }`",
-              "`pack struct S { … }`"
+              "`@pack struct S { … }`"
+            ],
+            [
+              "`struct __attribute__((aligned(16))) S { … }`",
+              "`@align(16) struct S { … }`"
             ],
             [
               "a member with `__attribute__((packed))`",
-              "`pack name T;`"
+              "`@pack name T;`"
             ],
             [
               "`alignas(16)` or `aligned(16)` on a member",
-              "`align(16) name T;`"
+              "`@align(16) name T;`"
             ],
             [
               "`#pragma pack(2)`",
-              "`pack align(2)` on each field that moves"
+              "`@pack @align(2)` on each field that moves"
+            ],
+            [
+              "`float __attribute__((vector_size(16)))`",
+              "`@abi(\"vector\") struct Vec4 { x, y, z, w f32; }`"
+            ],
+            [
+              "transparent single-field wrapper",
+              "`@abi(\"transparent\") struct Handle { raw *void; }`"
             ],
             [
               "unnamed padding bytes",
@@ -1956,8 +2119,12 @@ export const docs: Doc[] = [
         },
         "links": [
           {
-            "label": "Packed and aligned fields",
+            "label": "Packed and aligned records",
             "href": "/docs/language/types/#section-pack-align"
+          },
+          {
+            "label": "Attributes",
+            "href": "/docs/language/attributes/"
           }
         ]
       },
@@ -1994,7 +2161,7 @@ export const docs: Doc[] = [
       {
         "id": "extern-func-types",
         "title": "C function pointer types",
-        "text": "`extern func(P...) R` is the type of a C function pointer: a plain code address, called with the C calling convention. Its parameters and result follow the same rules as an `extern func` definition: C scalars, pointers, buffers, other `extern func` types, and C-compatible structs, with at most one result (write `void` or leave it out for none).\n\nValues come from three places. `&extern.name` gives the address of a C function or `extern func` declared in the package, C hands them over as results, fields, or globals, and `->` converts a raw pointer or integer into one.",
+        "text": "`extern func(P...) R` (optionally prefixed with `@callconv(\"...\")`) is the type of a C function pointer: a plain code address, called with the foreign calling convention (`\"c\"` by default). Its parameters and result follow the same rules as an `extern func` definition: C scalars, pointers, buffers, other `extern func` types, and C-compatible structs, with at most one result (write `void` or leave it out for none).\n\nValues come from three places. `&extern.name` gives the address of a C function or `extern func` declared in the package, C hands them over as results, fields, or globals, and `->` converts a raw pointer or integer into one.",
         "code": "",
         "note": ""
       },
@@ -2017,7 +2184,7 @@ export const docs: Doc[] = [
       {
         "id": "variables",
         "title": "C global variables",
-        "text": "`extern T name;` declares a global variable that C defines. Use it as `extern.name`: read it, assign it, and take its address, which is a `*T`. Ocean doesn't manage its memory. `export extern` shares the declaration with other packages, just as it does for functions.",
+        "text": "`extern T name;` declares a global variable that C defines. Use it as `extern.name`: read it, assign it, and take its address, which is a `*T`. Ocean doesn't manage its memory. `@export extern` shares the declaration with other packages, just as it does for functions.",
         "code": "package main;\n\nimport \"io\";\n\nextern i32 opterr;\n\nfunc main() {\n    extern.opterr = 0;\n    io.Println(extern.opterr);\n}",
         "note": "",
         "after": "The variable's type must be a C type: a scalar, a pointer, an `extern func` type, a C-compatible struct, or a sized `buffer<T, N>` for a C array. Because a variable shares C's storage instead of passing a copy, its struct may also have bitfields, but Ocean doesn't check that they are placed where C places them; `ocean cgen` arranges them to match. If the variable holds a function pointer, `extern.name(args)` calls through it. Declare a variable C defines as `const` with `extern const T name;`: Ocean code can read it but not assign it, and its address is a read-only `*const T`."
@@ -2025,15 +2192,15 @@ export const docs: Doc[] = [
       {
         "id": "thread-local",
         "title": "Thread-local variables",
-        "text": "`extern thread_local T name;` declares a C `_Thread_local` variable. Each thread reads, writes, and takes the address of its own instance. Every declaration of the variable must agree on `thread_local`.\n\nWebAssembly modules cannot import C variables at all, thread-local or not.",
+        "text": "`@thread_local extern T name;` declares a C `_Thread_local` variable. Each thread reads, writes, and takes the address of its own instance. Every declaration of the variable must agree on `@thread_local`.\n\nWebAssembly modules cannot import C variables at all, thread-local or not.",
         "code": "",
         "note": ""
       },
       {
         "id": "macros",
         "title": "Variables that are really macros",
-        "text": "Some well-known C \"variables\" are macros, so there is no symbol to declare. glibc defines `errno` as `(*__errno_location())`, and macOS defines `stdin` as `__stdinp`. Declare the function or variable behind the macro instead, using target blocks where platforms differ.",
-        "code": "package main;\n\nimport \"io\";\n\ntarget linux { extern *i32 __errno_location(); }\ntarget macos { extern *i32 __error(); }\n\nfunc errno() i32 {\n    target linux { return *extern.__errno_location(); }\n    target macos { return *extern.__error(); }\n    return 0;\n}\n\nfunc main() {\n    io.Println(errno());\n}",
+        "text": "Some well-known C \"variables\" are macros, so there is no symbol to declare. glibc defines `errno` as `(*__errno_location())`, and macOS defines `stdin` as `__stdinp`. Declare the function or variable behind the macro instead, using `@target` where platforms differ.",
+        "code": "package main;\n\nimport \"io\";\n\n@target(linux) extern *i32 __errno_location();\n@target(macos) extern *i32 __error();\n\nfunc errno() i32 {\n    @target(linux) { return *extern.__errno_location(); }\n    @target(macos) { return *extern.__error(); }\n    return 0;\n}\n\nfunc main() {\n    io.Println(errno());\n}",
         "note": "",
         "after": "`ocean cgen` does this for you: it turns such a macro into an accessor function named after it with a `_ptr` suffix, such as `Errno_ptr()`, which returns a pointer to the variable.",
         "links": [
@@ -2057,7 +2224,7 @@ export const docs: Doc[] = [
         "text": "Ocean names its functions internally (a function `double` in a package becomes a symbol like `ocean.__pkg0_double`) and passes them a hidden argument, so C cannot call them directly. An `extern func` is an Ocean function compiled under its exact name with the C calling convention: `extern func double(...)` produces a C symbol called `double` that any C code can declare and call.\n\nAn `extern func` uses the C calling convention, so Ocean code calls it the same way it calls C: with the `extern.` prefix, even inside its own package (where no `extern` declaration is needed). Calling it by its bare name, or using it as a function value, is an error.",
         "code": "package main;\n\nimport \"io\";\n\n// The behavior lives in an ordinary Ocean function that other packages and tests can use.\nfunc Behavior(x, y i32) i32 {\n    return x + y;\n}\n\n// Thin wrappers export it to C under these exact names.\nextern func half(arg i32) float {\n    return arg->float / 2;\n}\n\nextern func double(x i32) i32 {\n    return Behavior(x, x);\n}\n\nfunc main() {\n    io.Println(extern.half(5), extern.double(21), extern.double(extern.double(21)));\n}",
         "note": "",
-        "after": "The idiomatic style is the one above: keep the behavior in a normal Ocean function and make the `extern func` a thin layer that adapts it to C. An `extern func` is not visible to other packages, even when capitalized, unless it is declared `export extern func`. Other packages then call it as `pkg.name(...)` with the C calling convention. Another package can also reach any `extern func` through its C symbol, with a matching `extern` declaration such as `extern i32 double(i32 x);`."
+        "after": "The idiomatic style is the one above: keep the behavior in a normal Ocean function and make the `extern func` a thin layer that adapts it to C. An `extern func` is not visible to other packages, even when capitalized, unless it is marked `@export extern func`. Other packages then call it as `pkg.name(...)` with the C calling convention. Another package can also reach any `extern func` through its C symbol, with a matching `extern` declaration such as `extern i32 double(i32 x);`. Use `@symbol(\"...\")` to export under a different assembler-level symbol name, or `@callconv(\"...\")` to select a supported foreign calling convention."
       },
       {
         "id": "rules",
@@ -2197,8 +2364,8 @@ export const docs: Doc[] = [
       {
         "id": "platforms",
         "title": "Platform differences",
-        "text": "C declarations often differ between platforms: a function exists only on Linux, a type has a different size on Windows, or a variable is a macro on macOS. Put such declarations in target blocks, which hold code for some targets only and can declare the same name differently in each.",
-        "code": "package main;\n\ntarget linux, macos { extern i32 getpid(); }\ntarget windows { extern i32 _getpid(); }\n\nfunc pid() i32 {\n    target linux, macos { return extern.getpid(); }\n    target windows { return extern._getpid(); }\n    return 0;\n}\n\nfunc main() {\n    pid();\n}",
+        "text": "C declarations often differ between platforms: a function exists only on Linux, a type has a different size on Windows, or a variable is a macro on macOS. Use `@target` on declarations or target blocks, which hold code for some targets only and can declare the same name differently in each.",
+        "code": "package main;\n\n@target(linux, macos) extern i32 getpid();\n@target(windows) extern i32 _getpid();\n\nfunc pid() i32 {\n    @target(linux, macos) { return extern.getpid(); }\n    @target(windows) { return extern._getpid(); }\n    return 0;\n}\n\nfunc main() {\n    pid();\n}",
         "note": "",
         "after": "`ocean check --all-targets` checks a package once for every supported target, so code in every target block gets checked, without needing any target toolchain.",
         "links": [
@@ -2304,7 +2471,7 @@ export const docs: Doc[] = [
         "id": "output",
         "title": "What the output looks like",
         "text": "Here is part of the zlib output:",
-        "code": "// Code generated by \"ocean cgen -p zlib -o zlib/zlib.oc zlib.h\"; DO NOT EDIT.\n// Generated for x86_64-linux; regenerate with --targets for other targets.\n\npackage zlib;\n\n// struct internal_state is incomplete in C: use it only through pointers\nstruct Internal_state { _opaque u8; }\n\nstruct Z_stream_s {\n    next_in buffer<u8>;\n    avail_in u32;\n    total_in u64;\n    msg buffer<i8>;\n    state *Internal_state;\n    zalloc Alloc_func;\n    opaque *void;\n    // …\n}\n\ntype Z_stream = Z_stream_s;\ntype Z_streamp = *Z_stream_s;\n\nZ_OK: const i32 = 0;\n\nexport extern buffer<const i8> zlibVersion();\nexport extern i32 deflate(Z_streamp strm, i32 flush);\n\nfunc DeflateInit(strm Z_streamp, level i32) i32 { return extern.deflateInit_(strm, level, ZLIB_VERSION.data, sizeof(Z_stream) -> i32); }\n\n// Not translated:\n//   macro zlib_version: a string constant that is not a literal (concatenated macros are not evaluated)",
+        "code": "// Code generated by \"ocean cgen -p zlib -o zlib/zlib.oc zlib.h\"; DO NOT EDIT.\n// Generated for x86_64-linux; regenerate with --targets for other targets.\n\npackage zlib;\n\n// struct internal_state is incomplete in C: use it only through pointers\nstruct Internal_state { _opaque u8; }\n\nstruct Z_stream_s {\n    next_in buffer<u8>;\n    avail_in u32;\n    total_in u64;\n    msg buffer<i8>;\n    state *Internal_state;\n    zalloc Alloc_func;\n    opaque *void;\n    // …\n}\n\ntype Z_stream = Z_stream_s;\ntype Z_streamp = *Z_stream_s;\n\nZ_OK: const i32 = 0;\n\n@export extern buffer<const i8> zlibVersion();\n@export extern i32 deflate(Z_streamp strm, i32 flush);\n\nfunc DeflateInit(strm Z_streamp, level i32) i32 { return extern.deflateInit_(strm, level, ZLIB_VERSION.data, sizeof(Z_stream) -> i32); }\n\n// Not translated:\n//   macro zlib_version: a string constant that is not a literal (concatenated macros are not evaluated)",
         "note": "",
         "after": "The trailing `Not translated` comment lists everything cgen skipped and why, so you can see at a glance what you might need to declare by hand."
       },
@@ -2324,7 +2491,7 @@ export const docs: Doc[] = [
       {
         "id": "records",
         "title": "Structs and unions",
-        "text": "A struct or union whose layout Ocean can reproduce gets its fields, placed at the offsets Clang reports. Where `packed` or `aligned` attributes or `#pragma pack` move a field, it gets `pack` or `align(n)`. A record C aligns more strictly than its fields gets `align(n)` on its first field, and blank `_ buffer<u8, N>` fields fill any other gaps. Such structs pass by value as C passes them, so functions that take or return them are translated.\n\nA C union becomes an Ocean `union`. An unnamed struct or union inside a record becomes an anonymous `struct { … }` or `union { … }` field, and a C11 anonymous member gets the field name `anon1`, `anon2`, and so on.\n\nRecords with bitfields get their fields too. Each bitfield becomes a packed bitfield, the bits C skips become blank padding bitfields, and cgen checks every bitfield's offset against Clang's layout. A record Ocean cannot lay out the same way becomes an opaque struct with the C size. Functions that pass records with bitfields or opaque storage by value are not translated.",
+        "text": "A struct or union whose layout Ocean can reproduce gets its fields, placed at the offsets Clang reports. Where `packed` or `aligned` attributes or `#pragma pack` move a field or alter its alignment, it gets `@pack` and/or `@align(n)`. A record C aligns more strictly than its fields gets record-level `@align(n)`, and blank `_ buffer<u8, N>` fields fill any other gaps. Such structs pass by value as C passes them, so functions that take or return them are translated.\n\nA C union becomes an Ocean `union`. An unnamed struct or union inside a record becomes an anonymous `struct { … }` or `union { … }` field, and a C11 anonymous member gets the field name `anon1`, `anon2`, and so on.\n\nRecords with bitfields get their fields too. Each bitfield becomes a packed bitfield, the bits C skips become blank padding bitfields, and cgen checks every bitfield's offset against Clang's layout. A record Ocean cannot lay out the same way becomes an opaque struct with the C size. Functions that pass records with bitfields or opaque storage by value are not translated.",
         "code": "",
         "note": ""
       },
@@ -2346,7 +2513,7 @@ export const docs: Doc[] = [
       {
         "id": "functions",
         "title": "Functions and globals",
-        "text": "Each function the library links becomes an `export extern` declaration, called from other packages under its C name (`zlib.deflate(...)`); no wrappers are generated. Global variables become `export extern` variables, thread-local ones `export extern thread_local`, and const ones `export extern const`.\n\nA function or global C binds to a different symbol with an asm label (glibc's `scanf` is `__isoc99_scanf`) keeps the label. One whose C name is an Ocean keyword or type name, such as `match` or `string`, is declared with an underscore appended (`match_`), and an `asm(\"...\")` label naming its C symbol.",
+        "text": "Each function the library links becomes an `@export extern` declaration, called from other packages under its C name (`zlib.deflate(...)`); no wrappers are generated. Global variables become `@export extern` variables, thread-local ones `@export @thread_local extern`, and const ones `@export extern const`.\n\nA function or global C binds to a different symbol with an asm label (glibc's `scanf` is `__isoc99_scanf`) keeps the label as `@symbol(\"...\")`. One whose C name is an Ocean keyword or type name, such as `match` or `string`, is declared with an underscore appended (`match_`), and a `@symbol(\"...\")` attribute naming its C symbol.",
         "code": "",
         "note": ""
       },
@@ -2389,7 +2556,7 @@ export const docs: Doc[] = [
       {
         "id": "limits",
         "title": "Limitations",
-        "text": "Some C cannot be expressed in Ocean, and cgen lists it in the `Not translated` comment instead: function-like macros other than function aliases, macros whose value is computed rather than a literal, declarations using vector types, variadic `static inline` functions, `static inline` functions that share writable static variables, functions passing records with bitfields or GNU empty structs by value, and functions whose calling-convention attribute changes how C calls them on the target (such as `ms_abi` outside Windows, or `vectorcall`). Ocean always calls C functions with the target's default convention. Records C aligns to more than 4096 bytes keep a comment, because an Ocean variable of that type may be less aligned than C expects.",
+        "text": "Some C cannot be expressed in Ocean, and cgen lists it in the `Not translated` comment instead: function-like macros other than function aliases, macros whose value is computed rather than a literal, declarations using C vector types, variadic `static inline` functions, `static inline` functions that share writable static variables, functions passing records with bitfields or GNU empty structs by value, and functions whose calling-convention attribute changes how C calls them on the target (such as `ms_abi` outside Windows, or `vectorcall`) unless supported via `@callconv`. Records C aligns to more than 4096 bytes keep a comment, because an Ocean variable of that type may be less aligned than C expects.",
         "code": "",
         "note": ""
       }
@@ -2563,6 +2730,10 @@ export const docs: Doc[] = [
               "Rewrite old postfix type syntax to the current prefix syntax, in place"
             ],
             [
+              "`ocean migrate <version> [locations…]`",
+              "Migrate source files in place for breaking language changes (such as `v0.6.0`)"
+            ],
+            [
               "`ocean clean --cache`",
               "Delete the build cache"
             ],
@@ -2676,6 +2847,21 @@ export const docs: Doc[] = [
         "note": "",
         "lang": "Terminal",
         "after": "Nested array sizes switch order, so the meaning stays the same: `int[2][3]` becomes `[3][2]int`, three arrays of two integers. The command leaves everything outside the rewritten types untouched, so you can run it again safely. Running it a second time changes nothing."
+      },
+      {
+        "id": "migrate",
+        "title": "ocean migrate",
+        "text": "`ocean migrate <version> [locations…]` rewrites source files in place for breaking language changes introduced in `<version>`. In v0.6.0, Ocean unified its modifier, conditional-compilation, and test syntax under `@` attributes (`@pack`, `@align(n)`, `@export`, `@thread_local`, `@symbol(\"...\")`, `@target(...)`, and `@test`). The older pre-attribute forms still compile in v0.6.0 with deprecation warnings and will be removed in v0.6.1.\n\nRun `ocean migrate v0.6.0` on a package directory, a single `.oc` file, or `dir/...` for every package below `dir` (defaulting to the current directory):",
+        "code": "ocean migrate v0.6.0 ./...",
+        "note": "",
+        "lang": "Terminal",
+        "after": "It migrates `pack`, `align(n)`, `export extern`, `extern thread_local`, trailing `asm(\"...\")` labels, `target` blocks, `_native.oc`/`_wasm.oc` file suffixes (adding `@target(native)` or `@target(wasm)` to `package`), and `TestXxx` test functions (adding `@test`), leaving surrounding formatting and comments intact. Running it a second time makes no changes. Files previously generated by `ocean cgen` with first-field `align(n)` should be regenerated with `ocean cgen` so record-level `@align(n)` is emitted accurately.",
+        "links": [
+          {
+            "label": "Attributes",
+            "href": "/docs/language/attributes/"
+          }
+        ]
       },
       {
         "id": "diagnostics",
@@ -2926,12 +3112,12 @@ export const docs: Doc[] = [
       {
         "id": "target-files",
         "title": "Platform-specific files",
-        "text": "A file whose name ends in `_native.oc` is compiled only for native targets, and one ending in `_wasm.oc` only for WebAssembly. Test files use `_native_test.oc` and `_wasm_test.oc`. All other files are shared. The selection happens before anything else, so the two variants can declare the same functions. For differences between individual operating systems or CPUs, use target blocks, which select code within a file by architecture and operating system.",
+        "text": "Prefix a file's `package` declaration with `@target(selectors)`—such as `@target(native) package mypkg;` or `@target(wasm) package mypkg;`—to compile that file only for matching targets. Non-matching files are still checked for syntax and matching package name, then excluded before imports and declarations are resolved, so two platform-specific files can declare the same functions and types. Legacy `_native.oc` and `_wasm.oc` filename suffixes (and `_native_test.oc` / `_wasm_test.oc`) are deprecated in v0.6.0; run `ocean migrate v0.6.0` to add `@target(...)` to their `package` declarations. For differences within a single file, attach `@target(...)` to declarations, imports, or `{ … }` blocks.",
         "code": "",
         "note": "",
         "links": [
           {
-            "label": "Target blocks",
+            "label": "Conditional compilation with @target",
             "href": "/docs/language/packages-and-imports/#section-target-blocks"
           }
         ]
@@ -2947,10 +3133,10 @@ export const docs: Doc[] = [
       {
         "id": "writing",
         "title": "Writing a test",
-        "text": "Tests live in files whose names end in `_test.oc`, next to the code they test. A test is a top-level function whose name starts with `Test` and that takes exactly one parameter of type `*testing.T`. Use the `T` to report failures.",
-        "code": "// file: ocean.mod\nmodule example.com/arithmetic\n\nocean 0.1\n// file: arithmetic.oc\npackage arithmetic;\n\nfunc Add(a, b int) int {\n    return a + b;\n}\n// file: arithmetic_test.oc\npackage arithmetic;\n\nimport \"testing\";\n\nfunc TestAdd(t *testing.T) {\n    if (Add(2, 3) != 5) {\n        t.Errorf(\"Add(2, 3) = {}, want 5\", Add(2, 3));\n    }\n}",
+        "text": "Tests live in files whose names end in `_test.oc`, next to the code they test. Mark a top-level function with `@test` and give it one parameter of type `*testing.T` (and no return values). Use the `T` to report failures. Any function name works—it no longer has to start with `Test` (unattributed `func TestXxx(t *testing.T)` is deprecated in v0.6.0 and migrated by `ocean migrate v0.6.0`).",
+        "code": "// file: ocean.mod\nmodule example.com/arithmetic\n\nocean 0.1\n// file: arithmetic.oc\npackage arithmetic;\n\nfunc Add(a, b int) int {\n    return a + b;\n}\n// file: arithmetic_test.oc\npackage arithmetic;\n\nimport \"testing\";\n\n@test\nfunc TestAdd(t *testing.T) {\n    if (Add(2, 3) != 5) {\n        t.Errorf(\"Add(2, 3) = {}, want 5\", Add(2, 3));\n    }\n}",
         "note": "",
-        "after": "Run the tests with `ocean test` from the package directory. Test files are ignored by `ocean build` and `ocean run`, so test code never ends up in your program.\n\nTest files can define `extern func`s for code under test to call, but an `extern func` is never a test: one shaped like a test, `extern func TestX(t *testing.T)`, is an error.\n\nA test file that declares the same package as the code can use its private names. A test file that declares `package arithmetic_test;` instead is an external test: it must import the package and can only use what it exports, which is a good way to test the public API. Both kinds can sit in the same directory."
+        "after": "Run the tests with `ocean test` from the package directory. Test files are ignored by `ocean build` and `ocean run`, so test code never ends up in your program.\n\nTest files can define `extern func`s for code under test to call, but an `extern func` cannot be marked `@test` (and one shaped like a legacy test, `extern func TestX(t *testing.T)`, is also an error).\n\nA test file that declares the same package as the code can use its private names. A test file that declares `package arithmetic_test;` instead is an external test: it must import the package and can only use what it exports, which is a good way to test the public API. Both kinds can sit in the same directory."
       },
       {
         "id": "t-methods",
@@ -3012,7 +3198,7 @@ export const docs: Doc[] = [
         "id": "subtests",
         "title": "Subtests and table tests",
         "text": "`t.Run` runs a named subtest, which is handy for checking many cases with one loop. Subtest names are joined to the parent's with a slash in reports, such as `TestAdd/negative`, and a failing subtest fails its parent.",
-        "code": "// file: ocean.mod\nmodule example.com/arithmetic\n\nocean 0.1\n// file: arithmetic.oc\npackage arithmetic;\n\nfunc Add(a, b int) int {\n    return a + b;\n}\n// file: arithmetic_test.oc\npackage arithmetic;\n\nimport \"testing\";\n\nstruct addCase {\n    name string;\n    a, b, want int;\n}\n\nfunc TestAddCases(t *testing.T) {\n    cases := []addCase{\n        addCase{\"small\", 1, 2, 3},\n        addCase{\"negative\", -4, 1, -3},\n    };\n    for (_, c := range cases) {\n        t.Run(c.name, func(t *testing.T) {\n            if (Add(c.a, c.b) != c.want) t.Errorf(\"got {}, want {}\", Add(c.a, c.b), c.want);\n        });\n    }\n}",
+        "code": "// file: ocean.mod\nmodule example.com/arithmetic\n\nocean 0.1\n// file: arithmetic.oc\npackage arithmetic;\n\nfunc Add(a, b int) int {\n    return a + b;\n}\n// file: arithmetic_test.oc\npackage arithmetic;\n\nimport \"testing\";\n\nstruct addCase {\n    name string;\n    a, b, want int;\n}\n\n@test\nfunc TestAddCases(t *testing.T) {\n    cases := []addCase{\n        addCase{\"small\", 1, 2, 3},\n        addCase{\"negative\", -4, 1, -3},\n    };\n    for (_, c := range cases) {\n        t.Run(c.name, func(t *testing.T) {\n            if (Add(c.a, c.b) != c.want) t.Errorf(\"got {}, want {}\", Add(c.a, c.b), c.want);\n        });\n    }\n}",
         "note": ""
       },
       {
@@ -3026,7 +3212,7 @@ export const docs: Doc[] = [
         "id": "benchmarks",
         "title": "Benchmarks",
         "text": "`testing.Benchmark(f)` measures how long some code takes. `f` receives a `*testing.B` and runs the code `b.N` times; the benchmark calls it with larger and larger `N` until one round lasts about a second, then returns a `testing.BenchmarkResult`. Inside a test, `t.Benchmark(name, f)` does the same and logs the result, which `ocean test -v` shows:",
-        "code": "func TestJoinSpeed(t *testing.T) {\n    parts := []string{\"a\", \"b\", \"c\"};\n    t.Benchmark(\"Join\", func(b *testing.B) {\n        for (i := 0; i < b.N; i++) strings.Join(parts, \",\");\n    });\n}",
+        "code": "@test\nfunc TestJoinSpeed(t *testing.T) {\n    parts := []string{\"a\", \"b\", \"c\"};\n    t.Benchmark(\"Join\", func(b *testing.B) {\n        for (i := 0; i < b.N; i++) strings.Join(parts, \",\");\n    });\n}",
         "note": "",
         "after": "The function passed to `Benchmark` gets copies of the variables it captures, so update outside state through a pointer. `ocean test` doesn't yet find `Benchmark…` functions on its own or take a `-bench` option, so call benchmarks from a test as shown. They count toward the test timeout.",
         "table": {
@@ -3216,7 +3402,7 @@ export const docs: Doc[] = [
       {
         "id": "library",
         "title": "The standard library on WebAssembly",
-        "text": "Much of the standard library talks to the operating system through native system calls, and those parts have no WebAssembly implementation yet: output from `io` does not work, and importing `threads`, `sync`, or `term/tui` fails to compile. `net/http` compiles, but needs a transport supplied by the host. `time.Monotonic` imports `env.ocean_time_monotonic_ns`, which must return monotonic nanoseconds as a 64-bit integer (a BigInt in JavaScript), and `time.Now` imports `env.ocean_time_now_ns`, which must return nanoseconds since 1970 in the same way. The `os` file-system and environment functions return errors, and `os/signal` reports no signals. Packages that only compute, such as `strings`, `strconv`, `sort`, `unicode`, `path`, `math`, and `encoding/json`, work as they do natively.\n\nUse files ending in `_wasm.oc` and `_native.oc` to provide different implementations for the two targets, and `asm wasm { … }` for WebAssembly-specific inline assembly.",
+        "text": "Much of the standard library talks to the operating system through native system calls, and those parts have no WebAssembly implementation yet: output from `io` does not work, and importing `threads`, `sync`, or `term/tui` fails to compile. `net/http` compiles, but needs a transport supplied by the host. `time.Monotonic` imports `env.ocean_time_monotonic_ns`, which must return monotonic nanoseconds as a 64-bit integer (a BigInt in JavaScript), and `time.Now` imports `env.ocean_time_now_ns`, which must return nanoseconds since 1970 in the same way. The `os` file-system and environment functions return errors, and `os/signal` reports no signals. Packages that only compute, such as `strings`, `strconv`, `sort`, `unicode`, `path`, `math`, and `encoding/json`, work as they do natively.\n\nUse `@target(wasm) package …;` and `@target(native) package …;` (or `@target(...)` declarations and blocks) to provide different implementations for the two targets, and `asm wasm { … }` for WebAssembly-specific inline assembly.",
         "code": "",
         "note": ""
       }
@@ -3307,7 +3493,7 @@ export const docs: Doc[] = [
         "text": "`io.FormatFloat(x)` returns a `float` as text with enough significant digits to read back as exactly the same value, and `io.ParseFloat` reads it back. Each other float type has its own pair, with the same text format. A parse function rounds once, directly to the nearest value of its type (ties to even), so `io.ParseFloat16(\"0.1\")` is the `f16` closest to 0.1, not the `float` 0.1 narrowed. A finite number that rounds past the type's largest value is an error.",
         "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    tenth := io.ParseFloat32(\"0.1\").unwrap();\n    largest := io.ParseFloat16(\"65504\").unwrap();\n    tooBig := io.ParseFloat16(\"70000\").hasError();     // past f16's range\n    io.Println(io.FormatFloat32(tenth), \" \", largest, \" \", tooBig);\n\n    third: f128 = 1;\n    third /= 3;\n    io.Println(io.FormatFloat128(third));\n}",
         "note": "",
-        "after": "Infinities format as `inf` and `-inf`. Every NaN formats as `nan`, so a NaN's payload bits don't survive a round trip. `FormatFloat80` and `ParseFloat80` exist only when building for x86-64, so call them from a `target x86_64` block in code that also builds for other targets.",
+        "after": "Infinities format as `inf` and `-inf`. Every NaN formats as `nan`, so a NaN's payload bits don't survive a round trip. `FormatFloat80` and `ParseFloat80` exist only when building for x86-64, so call them from a `@target(x86_64)` block in code that also builds for other targets.",
         "table": {
           "headers": [
             "Type",
@@ -3748,7 +3934,7 @@ export const docs: Doc[] = [
       {
         "id": "marshal",
         "title": "Encoding",
-        "text": "`json.Marshal(value)` returns the JSON text for a value as a `Result<string>`. It handles `null`, booleans, strings, integers, finite floats of every width, structs, `map[string]any`, `mixed []any`, and dynamic arrays of strings, integers, floats, and booleans. Exported struct fields (those whose names start with an upper-case letter) are written with their exact names, in declaration order; private fields are left out. Object keys from maps come out sorted. Types it can't encode produce an error.\n\nEach float is written with enough digits to read back as the same value of its own type, so an `f128` field keeps all of its precision, and an `f16` writes the exact value it holds (`0.1` stored in an `f16` is `0.0999755859375`). JSON has no complex numbers, so marshaling a built-in complex value is an error.",
+        "text": "`json.Marshal(value)` returns the JSON text for a value as a `Result<string>`. It handles `null`, booleans, strings, integers, finite floats of every width, structs, `map[string]any`, `mixed []any`, and dynamic arrays of strings, integers, floats, and booleans. Exported struct fields whose names start with an uppercase letter (and are not marked `@private`) are written with their exact names, in declaration order; lowercase fields (even if marked `@export`) and `@private` fields are left out. Object keys from maps come out sorted. Types it can't encode produce an error.\n\nEach float is written with enough digits to read back as the same value of its own type, so an `f128` field keeps all of its precision, and an `f16` writes the exact value it holds (`0.1` stored in an `f16` is `0.0999755859375`). JSON has no complex numbers, so marshaling a built-in complex value is an error.",
         "code": "package main;\n\nimport \"io\";\nimport \"encoding/json\";\n\nstruct Person {\n    Name string;\n    Age int;\n    Tags []string;\n}\n\nfunc main() {\n    io.Println(json.Marshal(Person{\"Ada\", 36, []string{\"math\"}}).unwrap());\n}",
         "note": ""
       },
@@ -4372,7 +4558,7 @@ export const docs: Doc[] = [
       {
         "id": "fields",
         "title": "Struct fields",
-        "text": "`reflect.Fields(value)` returns an array of `reflect.Field` values, one for each field of a struct, in declaration order. Each `Field` has a `Name` string and a `Value` of type `any`. Private fields are included. The values are independent copies: changing them does not affect the original. For anything that isn't a struct or enum, the array is empty, and pointers are not followed (pass `*pointer` to inspect what it points to).",
+        "text": "`reflect.Fields(value)` returns an array of `reflect.Field` values, one for each field of a struct, in declaration order. Each `Field` has a `Name` string, a `Value` of type `any`, and an `Exported` bool (`false` for fields marked `@private`). Private fields are still included in the returned array. The values are independent copies: changing them does not affect the original. For anything that isn't a struct or enum, the array is empty, and pointers are not followed (pass `*pointer` to inspect what it points to).",
         "code": "package main;\n\nimport \"io\";\nimport \"reflect\";\n\nstruct Person { name string; age int; }\n\nfunc main() {\n    for (_, field := range reflect.Fields(Person{\"Ada\", 36})) {\n        io.Println(field.Name, \" = \", field.Value);\n    }\n}",
         "note": ""
       },
@@ -4757,8 +4943,8 @@ export const docs: Doc[] = [
               "`compiler/runtime/` (`core.c`, `ffi.c`, `process.c`, `threads.c`, `wasm.c`, generated `source.oc`)"
             ],
             [
-              "Language server, `ocean fix`, diagnostics, and shared utilities",
-              "`compiler/lsp/`, `compiler/fix/`, `compiler/diag/`, `compiler/util/`"
+              "Language server, `ocean fix`, `ocean migrate`, diagnostics, and shared utilities",
+              "`compiler/lsp/`, `compiler/fix/`, `compiler/migrate/`, `compiler/diag/`, `compiler/util/`"
             ]
           ]
         }
@@ -4783,7 +4969,7 @@ export const docs: Doc[] = [
       {
         "id": "layout",
         "title": "Layout",
-        "text": "Each directory in `ocean-src` is a package, imported by its path from the repository root: the `term/tui` directory is imported as `\"term/tui\"`. There is no build step: the compiler reads the library's source whenever a program imports it, so you edit `.oc` files and use them immediately.\n\nPackages whose implementation differs between native targets and WebAssembly use `_native.oc` and `_wasm.oc` files. Differences between operating systems and CPUs are handled with inline assembly blocks selected by architecture and platform, which is how `io`, `os`, `time`, and `term` make system calls. Code that needs to know the target at run time calls `os.OS()` and `os.Arch()`.\n\nCalls into the C library and Win32, such as `stat` or `GetFileAttributesW`, go through `internal/native`, a private package of small assembly bridges for every target. Its `native.oc` is generated: add a function to the table in `internal/native/generate.py` and run `python3 internal/native/generate.py`. A bridge takes at most three arguments, and on targets that lack the function it returns -1. Likewise, `unicode/tables.oc` is generated by `unicode/generate_tables.py`.",
+        "text": "Each directory in `ocean-src` is a package, imported by its path from the repository root: the `term/tui` directory is imported as `\"term/tui\"`. There is no build step: the compiler reads the library's source whenever a program imports it, so you edit `.oc` files and use them immediately.\n\nPackages whose implementation differs between native targets and WebAssembly annotate their `package` declarations with `@target(native)` and `@target(wasm)`. Differences between operating systems and CPUs are handled with `@target(...)` and inline assembly blocks selected by architecture and platform, which is how `io`, `os`, `time`, and `term` make system calls. Code that needs to know the target at run time calls `os.OS()` and `os.Arch()`.\n\nCalls into the C library and Win32, such as `stat` or `GetFileAttributesW`, go through `internal/native`, a private package of small assembly bridges for every target. Its `native.oc` is generated: add a function to the table in `internal/native/generate.py` and run `python3 internal/native/generate.py`. A bridge takes at most three arguments, and on targets that lack the function it returns -1. Likewise, `unicode/tables.oc` is generated by `unicode/generate_tables.py`.",
         "code": "",
         "note": ""
       },

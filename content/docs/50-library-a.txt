@@ -136,7 +136,7 @@ func main() {
 }
 ```
 @after
-Infinities format as `inf` and `-inf`. Every NaN formats as `nan`, so a NaN's payload bits don't survive a round trip. `FormatFloat80` and `ParseFloat80` exist only when building for x86-64, so call them from a `target x86_64` block in code that also builds for other targets.
+Infinities format as `inf` and `-inf`. Every NaN formats as `nan`, so a NaN's payload bits don't survive a round trip. `FormatFloat80` and `ParseFloat80` exist only when building for x86-64, so call them from a `@target(x86_64)` block in code that also builds for other targets.
 
 === library/os
 group: Standard library
@@ -528,7 +528,7 @@ title: encoding/json
 desc: Encode Ocean values as JSON text, decode JSON into dynamic values, format documents, and read or write streams of them.
 
 --- marshal | Encoding
-`json.Marshal(value)` returns the JSON text for a value as a `Result<string>`. It handles `null`, booleans, strings, integers, finite floats of every width, structs, `map[string]any`, `mixed []any`, and dynamic arrays of strings, integers, floats, and booleans. Exported struct fields (those whose names start with an upper-case letter) are written with their exact names, in declaration order; private fields are left out. Object keys from maps come out sorted. Types it can't encode produce an error.
+`json.Marshal(value)` returns the JSON text for a value as a `Result<string>`. It handles `null`, booleans, strings, integers, finite floats of every width, structs, `map[string]any`, `mixed []any`, and dynamic arrays of strings, integers, floats, and booleans. Exported struct fields whose names start with an uppercase letter (and are not marked `@private`) are written with their exact names, in declaration order; lowercase fields (even if marked `@export`) and `@private` fields are left out. Object keys from maps come out sorted. Types it can't encode produce an error.
 
 Each float is written with enough digits to read back as the same value of its own type, so an `f128` field keeps all of its precision, and an `f16` writes the exact value it holds (`0.1` stored in an `f16` is `0.0999755859375`). JSON has no complex numbers, so marshaling a built-in complex value is an error.
 ```code

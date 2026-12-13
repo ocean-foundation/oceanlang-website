@@ -564,6 +564,79 @@ For moving raw memory, the standard `mem` package provides `mem.Copy(source, des
 @links
 The mem package -> /docs/library/mem/
 
+=== language/attributes
+group: Language guide
+title: Attributes
+desc: Attach compiler-checked @attributes to control visibility, targets, memory layout, C ABI, inlining, deprecations, and tests.
+
+--- syntax | Attribute syntax
+Attributes attach compiler-checked metadata and modifiers to declarations, struct fields, enum variants, target blocks, and specific type forms. Every attribute starts with `@` followed directly by its name (no space or comment in between), with optional parenthesized compile-time arguments: `@pack`, `@align(16)`, `@deprecated("use NewName")`.
+
+Attributes come before the construct they modify, in any order, and may sit on the line above it. Omit parentheses when an attribute takes no arguments (`@export()`, for example, is a syntax error). Unknown attributes, wrong argument counts or types, unsupported subjects, duplicates, and conflicting pairs such as `@export` with `@private` are all compile errors.
+```code
+// check: run
+// expect: 16 10
+package main;
+
+import "io";
+
+@abi("vector")
+struct Vec4 {
+    x, y, z, w f32;
+}
+
+@inline("always")
+func sum(v Vec4) f32 {
+    return v.x + v.y + v.z + v.w;
+}
+
+func main() {
+    v := Vec4{1, 2, 3, 4};
+    io.Println(sizeof(Vec4), sum(v) -> int);
+}
+```
+@after
+Attribute names live in their own namespace, separate from ordinary identifiers, so words like `pack`, `align`, `export`, `target`, and `test` remain free for variables, functions, and fields.
+
+--- reference | Built-in attributes
+@table
+Attribute | Valid subjects | Effect
+`@export`, `@private` | Top-level declarations, methods, `extern`, `extern func`, named struct fields, enum variants | Override package visibility
+`@target(selectors)` | `package`, top-level declarations, imports, `{ … }` blocks | Compile only for matching targets
+`@pack` | `struct`, `union`, record fields | Pack fields to alignment 1
+`@align(n)` | `struct`, `union`, record fields | Raise alignment to at least `n` (power of 2, 1–4096)
+`@abi("vector" \| "transparent")` | `struct` (named or anonymous) | Pass as a SIMD vector or transparently as its single field
+`@symbol("name")` | `extern`, `extern func` | Bind or define an exact assembler-level symbol name
+`@callconv("conv")` | `extern`, `extern func` declarations and types | Select the foreign calling convention (`"c"`, etc.)
+`@thread_local` | `extern` global variables | Bind a C `_Thread_local` variable
+`@inline("always" \| "never")` | Functions, methods, `extern func` | Force or prevent LLVM inlining
+`@deprecated`, `@deprecated("msg")` | Top-level declarations, methods, `extern`, `extern func`, named record fields, enum variants | Emit a compile-time warning on every use
+`@test` | Top-level functions in `_test.oc` files | Mark a function as a unit test for `ocean test`
+@after
+On a struct field whose type is an anonymous record, attributes before the field name modify the field (`@align(16) first struct { x i32; };`), while attributes before `struct` or `union` modify the anonymous type itself (`second @align(16) struct { x i32; };`).
+
+--- abi | ABI attributes: @abi("vector") and @abi("transparent")
+`@abi("vector")` marks a struct of identical primitive numeric lanes (`i8`–`u64`, `f16`, `bf16`, `f32`, or `f64`) with a power-of-two lane count (`>= 2`) and total size of 8, 16, 32, or 64 bytes. The struct keeps its ordinary named fields (`v.x`, `v.y`, …), takes Clang's vector alignment for `T __attribute__((vector_size(S)))`, and is passed and returned as a vector across both Ocean and C calls (including when nested in outer structs, unions, or buffers).
+
+`@abi("transparent")` marks a single-field struct so it has the exact size, alignment, and passing convention of its inner field across both Ocean and C calls. It is useful for strongly typed wrapper structs that must have zero ABI overhead at C boundaries.
+
+--- inline-deprecated | Inlining and deprecation warnings
+`@inline("always")` and `@inline("never")` attach LLVM's `alwaysinline` or `noinline` hint to a function, method, or `extern func`.
+
+`@deprecated` and `@deprecated("message")` warn at compile time whenever another declaration refers to the marked function, type, variable, field, method, or enum variant, pointing at the use site and including the optional message. References inside the deprecated declaration itself, or inside another `@deprecated` declaration, do not warn.
+```code
+// check: skip
+@deprecated("use ComputeV2 instead")
+func Compute(x int) int {
+    return x * 2;
+}
+```
+@links
+Exported and private names -> /docs/language/packages-and-imports/#section-exports
+Conditional compilation -> /docs/language/packages-and-imports/#section-target-blocks
+Packed and aligned records -> /docs/language/types/#section-pack-align
+Migrating older syntax -> /docs/tooling/cli/#section-migrate
+
 === language/inline-assembly
 group: Language guide
 title: Inline assembly

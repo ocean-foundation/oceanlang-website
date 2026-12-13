@@ -45,7 +45,46 @@ func name() string {
 Modules and dependencies -> /docs/tooling/packages/
 
 --- exports | Exported and private names
-A top-level name that starts with an uppercase letter is exported: other packages can use it. Anything else is private to its package. In the example above, `greeting.Message` is usable from `main`, but `greeting.name` is not. The rule applies to every kind of declaration: functions, globals, types, struct fields, methods, interfaces, aliases, and enums.
+By default, top-level functions, globals, types, methods, and enum variants whose names start with an uppercase letter are exported, and lowercase ones are private to their package. Struct fields are exported by default so callers can read and construct them, while `extern` and `extern func` declarations are package-private by default regardless of capitalization.
+
+The `@export` and `@private` attributes override these defaults on top-level declarations, methods, `extern` and `extern func` declarations, enum variants, and named struct fields. Marking a struct field `@private` hides it from other packages: external callers cannot read, write, address, or pass it in a composite literal, though empty literals (`T{}`) and keyed literals that omit private fields still work and zero-initialize them. Marking a lowercase function `@export` exports it without renaming it, and `@private` hides an uppercase declaration inside its package.
+```code
+// check: run
+// expect: 42
+// file: ocean.mod
+module example.com/app
+
+ocean 0.1
+// file: vault/vault.oc
+package vault;
+
+struct Box {
+    Label string;
+    @private secret int;
+}
+
+func Open(label string, secret int) Box {
+    return Box{Label: label, secret: secret};
+}
+
+func (b Box) Value() int {
+    return b.secret;
+}
+// file: main.oc
+package main;
+
+import "io";
+import "example.com/app/vault";
+
+func main() {
+    b := vault.Open("answer", 42);
+    io.Println(b.Value());
+}
+```
+@after
+`@export` and `@private` control Ocean package visibility only; they do not change C or linker symbol linkage. Combining both on the same declaration is a compile error, and neither is allowed on union fields or anonymous-record fields.
+@links
+Attributes -> /docs/language/attributes/
 
 --- import-forms | Import forms
 An import makes a package available in the current file only; each file lists the imports it uses. By default you refer to an imported package by its declared package name, which does not have to match the last part of its path. The exception is a package at the root of another module, which is named after the last part of the module path.
@@ -67,8 +106,8 @@ Methods can only be declared in the package that defines their receiver type, th
 --- init-order | Initialization order and errors
 Imported packages are initialized before the packages that import them. Inside a package, global variables are initialized file by file in filename order, and in declaration order within each file. Import cycles, two files disagreeing about the package name, conflicting declarations, and use of another package's private names are all compile-time errors.
 
---- target-blocks | Target blocks
-Some code only makes sense on certain platforms: a C function that exists only on Linux, a path separator, a page size. A target block, `target selectors { … }`, holds code that is compiled only for the targets it selects. At file scope it holds declarations and imports; inside a function, statements.
+--- target-blocks | Conditional compilation with @target
+Some code only makes sense on certain platforms: a C function that exists only on Linux, a path separator, a page size. `@target(selectors)` selects code for matching targets only. Attach it to a `package` declaration to select the whole file, to an `import` or top-level declaration, or to a grouping block `@target(selectors) { … }` at file scope or inside a function.
 ```code
 // check: run
 // expect: unix-like
@@ -76,23 +115,26 @@ package main;
 
 import "io";
 
-target linux, macos { kind := "unix-like"; }
-target windows { kind := "windows"; }
-target wasm { kind := "webassembly"; }
+@target(linux, macos) { kind := "unix-like"; }
+@target(windows) { kind := "windows"; }
+@target(wasm) { kind := "webassembly"; }
 
 func main() {
     io.Println(kind);
-    target !windows {
+    @target(!windows) {
         // statements for every target except Windows
     }
 }
 ```
 @after
-A selector is an architecture (`x86_64`, `aarch64`, `riscv64`, or `wasm`), an operating system (`linux`, `macos`, `windows`, or `js`), an exact pair such as `aarch64/linux`, or `native` for every target except WebAssembly. A block applies when any of its positive selectors matches the target and none of its `!` selectors does, so `target linux, macos, !aarch64` means Linux or macOS, but not on AArch64.
+A selector is an architecture (`x86_64`, `aarch64`, `riscv64`, or `wasm`), an operating system (`linux`, `macos`, `windows`, or `js`), an exact pair such as `aarch64/linux`, or `native` for every target except WebAssembly. `@target` applies when any of its positive selectors matches the target (or it has none) and none of its `!` selectors does, so `@target(linux, macos, !aarch64)` means Linux or macOS, but not on AArch64.
 
-Target blocks open no scope: the contents of a block that applies belong to the surrounding file or function, as if written there. That is why `kind` above is visible in `main`, and why two blocks that never apply together can declare the same name. A block that doesn't apply must still parse, but is dropped before names are resolved, so it can use functions and types that only exist on its targets. Blocks can be nested.
+Target blocks open no scope: the contents of a block that applies belong to the surrounding file or function, as if written there. That is why `kind` above is visible in `main`, and why two blocks that never apply together can declare the same name. Code that doesn't apply must still parse (with valid attribute and selector syntax), and is dropped before imports and names are resolved, so it can use functions and types that only exist on its targets. Blocks can be nested.
 
-Since most builds only check the blocks for one target, run `ocean check --all-targets` to check a package once for every supported target, without needing their toolchains.
+Since most builds only check the code for one target, run `ocean check --all-targets` to check a package once for every supported target, without needing their toolchains.
+@links
+Attributes -> /docs/language/attributes/
+Platform-specific files -> /docs/tooling/packages/#section-target-files
 
 === language/strings
 group: Language guide
@@ -691,32 +733,38 @@ func main() {
 @after
 Blank fields are mostly used to reproduce a C struct's layout exactly, including bytes C reserves for later use. They must be plain data, as union fields must. A blank bitfield, such as `_ u8 : 2;`, is that many padding bits between bitfields.
 
---- pack-align | Packed and aligned fields
-Normally each field starts at the next offset that is a multiple of its alignment, and the struct's size is rounded up to its largest alignment, as in C. Two field modifiers change this. `pack` gives a field alignment 1, so it starts right after the previous field, with no padding. `align(n)` raises a field's alignment to at least `n`, a power of two from 1 to 4096, and `pack align(n)` sets it to exactly `n`. Writing `pack struct` (or `pack union`) packs every field.
+--- pack-align | Packed and aligned records and fields
+Normally each field starts at the next offset that is a multiple of its alignment, and the struct's size is rounded up to its largest alignment, as in C. Two attributes change this. `@pack` on a field gives it alignment 1, so it starts right after the previous field with no padding. `@align(n)` on a field raises its placement alignment to at least `n`, a power of two from 1 to 4096, and `@pack @align(n)` sets it to exactly `n`.
+
+Both attributes also apply to a whole `struct` or `union`. `@pack struct` packs every immediate field (without recursing into nested records). `@align(n) struct` raises the record's overall alignment to at least `n` and rounds its size up to match without moving its internal fields, which is distinct from aligning the first field.
 ```code
 // check: run
-// expect: 32 9 64 8
+// expect: 32 9 64 16 8
 package main;
 
 import "io";
 
-struct Header { tag u8; pack length u32; align(16) body buffer<u8, 16>; }
-pack struct Wire { kind u8; id u64; }
-struct Line { align(64) counter int; }
+struct Header { tag u8; @pack length u32; @align(16) body buffer<u8, 16>; }
+@pack struct Wire { kind u8; id u64; }
+struct Line { @align(64) counter int; }
+@pack @align(16) struct Packet { tag u8; value u32; }
 
 func main() {
     h: Header;
     h.length = 7;
     h.length += 1;
-    io.Println(sizeof(Header), " ", sizeof(Wire), " ", sizeof(Line), " ", h.length);
+    io.Println(sizeof(Header), " ", sizeof(Wire), " ", sizeof(Line), " ", sizeof(Packet), " ", h.length);
 }
 ```
 @after
-In `Header`, `length` sits at offset 1 instead of 4, and `body` starts at 16. `Wire` has no padding at all. These match GCC and Clang's `packed` and `aligned(n)` attributes, which is what they are mainly for: matching the layout of C structs, file formats, and network packets. A struct's alignment is its largest field alignment, so `align(n)` also aligns every variable, element, and allocation of the struct. Heap allocations are aligned to 16 bytes, or to the allocated type's alignment when that is larger, so only values of over-aligned types pay for the extra space.
+In `Header`, `length` sits at offset 1 instead of 4, and `body` starts at 16. `Wire` has no padding at all. `Packet` has alignment and size 16 while `value` still sits at offset 1. These match GCC and Clang's `packed` and `aligned(n)` attributes on members and records, which is what they are mainly for: matching the layout of C structs, file formats, and network packets. Heap allocations are aligned to 16 bytes, or to the allocated type's alignment when that is larger, so only values of over-aligned types pay for the extra space.
 
-A packed field may have any type. A field placed below its natural alignment can be read, written, and updated with `+=` or `++` directly, but it has no usable address: `&h.length`, calling a pointer-receiver method on it, and converting a sized buffer stored in it to a pointer, or passing it to a sized-buffer parameter, are compile errors. A pointer to the whole struct is fine. Deferring `append`, `delete`, or `free` on a packed field is also an error; copy it to a local first.
+A packed field may have any type. A field whose guaranteed alignment is below its natural alignment can be read, written, and updated with `+=` or `++` directly, but it has no usable address: `&h.length`, calling a pointer-receiver method on it, and converting a sized buffer stored in it to a pointer, or passing it to a sized-buffer parameter, are compile errors. A pointer to the whole struct is fine. Deferring `append`, `delete`, or `free` on a packed field is also an error; copy it to a local first.
 
-`pack` and `align(n)` on a bitfield apply to the storage unit it shares with its neighbors: `struct { c u8; pack a i32 : 20; }` stores `a` in the 3 bytes after `c`. `pack` and `align` are only modifiers in this position, so fields can still be named `pack` or `align`.
+`@pack` and `@align(n)` on a bitfield apply to the storage unit it shares with its neighbors: `struct { c u8; @pack a i32 : 20; }` stores `a` in the 3 bytes after `c`. Because attributes live in the `@name` namespace, `pack` and `align` remain ordinary identifiers for variables and fields.
+@links
+Attributes -> /docs/language/attributes/
+Matching packed and aligned layouts in C -> /docs/c-interop/structs/#section-layout
 
 --- defined-types | Defining new types
 `type Name Existing;` defines a new type with the same representation as an existing one but its own identity. A `UserID` defined from `int` is not interchangeable with `int` or with another type defined from `int`; converting requires a cast. This catches mix-ups, such as passing a user ID where an order ID is expected. Defined types can have their own methods.

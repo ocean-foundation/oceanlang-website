@@ -462,7 +462,7 @@ title: reflect
 desc: Inspect struct fields, enum variants, and integers of any width at runtime.
 
 --- fields | Struct fields
-`reflect.Fields(value)` returns an array of `reflect.Field` values, one for each field of a struct, in declaration order. Each `Field` has a `Name` string and a `Value` of type `any`. Private fields are included. The values are independent copies: changing them does not affect the original. For anything that isn't a struct or enum, the array is empty, and pointers are not followed (pass `*pointer` to inspect what it points to).
+`reflect.Fields(value)` returns an array of `reflect.Field` values, one for each field of a struct, in declaration order. Each `Field` has a `Name` string, a `Value` of type `any`, and an `Exported` bool (`false` for fields marked `@private`). Private fields are still included in the returned array. The values are independent copies: changing them does not affect the original. For anything that isn't a struct or enum, the array is empty, and pointers are not followed (pass `*pointer` to inspect what it points to).
 ```code
 // check: run
 // expect: name = Ada

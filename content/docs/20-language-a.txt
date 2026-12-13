@@ -235,7 +235,7 @@ func main() {
 @after
 Mixing two float types gives the wider one, so `f16` with `f32` is `f32` and `float` with `f128` is `f128`. `f16` with `bf16` gives `f32`, which holds both exactly. An untyped literal next to an `f80` or `f128` value takes that type and keeps its full precision, so `x: f128 = 0.1;` is the `f128` closest to 0.1, not the `float` 0.1 widened.
 
-`io.Println` prints every float type with two decimal places, as it does `float`. To see all the digits, use the `io.FormatFloat` function for the type, such as `io.FormatFloat128`, and parse text back with the matching `io.ParseFloat` function. `f80` exists only on x86 targets, so code that uses it belongs in a `target x86_64` block if the package also builds elsewhere.
+`io.Println` prints every float type with two decimal places, as it does `float`. To see all the digits, use the `io.FormatFloat` function for the type, such as `io.FormatFloat128`, and parse text back with the matching `io.ParseFloat` function. `f80` exists only on x86 targets, so code that uses it belongs in a `@target(x86_64)` block if the package also builds elsewhere.
 
 --- complex | Complex numbers
 `complex<T>` is a complex number whose real and imaginary parts have the float type `T` (any float type except `bf16`). `complex128` is `complex<float>` and `complex64` is `complex<f32>`. Build one with `complex(re, im)` and take it apart with `real(z)` and `imag(z)`.
