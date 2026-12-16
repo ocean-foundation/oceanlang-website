@@ -1,0 +1,6 @@
+=== v0.6.1
+This patch release fixes comparisons involving unqualified generic enum selectors such as `Optional.none` and `Optional.value`.
+
+- Fixed type-checking and codegen for equality (`==`, `!=`) and `switch` comparisons with unqualified generic enum selectors (e.g., `n == Optional.none`, `n == Optional.value`, and enum family comparisons)
+- Fixed parenthesized enum variant selectors in equality comparisons
+- Legacy pre-attribute syntax deprecated in v0.6.0 remains accepted in v0.6.1 and is now scheduled for removal in v0.7.0
