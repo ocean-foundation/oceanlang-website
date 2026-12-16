@@ -98,7 +98,7 @@ ocean fix ./...
 Nested array sizes switch order, so the meaning stays the same: `int[2][3]` becomes `[3][2]int`, three arrays of two integers. The command leaves everything outside the rewritten types untouched, so you can run it again safely. Running it a second time changes nothing.
 
 --- migrate | ocean migrate
-`ocean migrate <version> [locations…]` rewrites source files in place for breaking language changes introduced in `<version>`. In v0.6.0, Ocean unified its modifier, conditional-compilation, and test syntax under `@` attributes (`@pack`, `@align(n)`, `@export`, `@thread_local`, `@symbol("...")`, `@target(...)`, and `@test`). The older pre-attribute forms still compile in v0.6.0 with deprecation warnings and will be removed in v0.6.1.
+`ocean migrate <version> [locations…]` rewrites source files in place for breaking language changes introduced in `<version>`. In v0.6.0, Ocean unified its modifier, conditional-compilation, and test syntax under `@` attributes (`@pack`, `@align(n)`, `@export`, `@thread_local`, `@symbol("...")`, `@target(...)`, and `@test`). The older pre-attribute forms still compile in v0.6.0 with deprecation warnings and will be removed in v0.7.0.
 
 Run `ocean migrate v0.6.0` on a package directory, a single `.oc` file, or `dir/...` for every package below `dir` (defaulting to the current directory):
 ```code Terminal

@@ -2851,7 +2851,7 @@ export const docs: Doc[] = [
       {
         "id": "migrate",
         "title": "ocean migrate",
-        "text": "`ocean migrate <version> [locations…]` rewrites source files in place for breaking language changes introduced in `<version>`. In v0.6.0, Ocean unified its modifier, conditional-compilation, and test syntax under `@` attributes (`@pack`, `@align(n)`, `@export`, `@thread_local`, `@symbol(\"...\")`, `@target(...)`, and `@test`). The older pre-attribute forms still compile in v0.6.0 with deprecation warnings and will be removed in v0.6.1.\n\nRun `ocean migrate v0.6.0` on a package directory, a single `.oc` file, or `dir/...` for every package below `dir` (defaulting to the current directory):",
+        "text": "`ocean migrate <version> [locations…]` rewrites source files in place for breaking language changes introduced in `<version>`. In v0.6.0, Ocean unified its modifier, conditional-compilation, and test syntax under `@` attributes (`@pack`, `@align(n)`, `@export`, `@thread_local`, `@symbol(\"...\")`, `@target(...)`, and `@test`). The older pre-attribute forms still compile in v0.6.0 with deprecation warnings and will be removed in v0.7.0.\n\nRun `ocean migrate v0.6.0` on a package directory, a single `.oc` file, or `dir/...` for every package below `dir` (defaulting to the current directory):",
         "code": "ocean migrate v0.6.0 ./...",
         "note": "",
         "lang": "Terminal",
