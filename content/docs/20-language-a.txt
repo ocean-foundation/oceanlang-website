@@ -532,7 +532,7 @@ func main() {
 }
 ```
 @after
-The collection expression is evaluated once, before the loop starts. Because each element is copied into the loop variable, changing that variable does not change the collection; assign through an index, such as `values[i] = …`, when you mean to. The loop walks a snapshot of the collection (for arrays, dynamic arrays, strings, and maps alike), so modifying, resizing, or freeing the original collection during the loop does not disturb traversal. Map loops visit entries in no particular order. Strings are traversed byte by byte.
+The collection expression is evaluated once, before the loop starts. Because each element is copied into the loop variable, changing that variable does not change the collection; assign through an index, such as `values[i] = …`, when you mean to. Arrays, dynamic arrays, strings, maps, and fixed-size buffers (`buffer<T, N>`) walk a snapshot of the collection, so modifying, resizing, or freeing the original collection during the loop does not disturb traversal. Runtime-sized buffers (`buffer<T, n>`, including `p -> buffer<T, n>` cast views) are live views over their backing storage: their base address and length are captured once at loop entry, and writes through the backing storage are visible to later iterations. Map loops visit entries in no particular order. Strings are traversed byte by byte.
 
 --- break-continue | break, continue, and labels
 `break` leaves the innermost loop; `continue` skips to its next iteration (running the update of a three-part loop first). To affect an outer loop from inside a nested one, put a label before the outer loop and name it: `break outer;` or `continue outer;`.
@@ -577,7 +577,7 @@ func main() {
 }
 ```
 @after
-For choosing by the runtime type of a value there is a type switch, `switch (v := value.(type))`, covered on the interfaces page. Enums use `match`, covered on the enums page.
+For choosing by the runtime type of a value there is a type switch, `switch (v := value.(type))`, covered on the interfaces page. On an enum value, `switch` accepts bare variant selectors such as `case .Circle:` to match by tag; for destructuring payloads or producing a value, use `match`, covered on the enums page.
 
 --- condition-switch | Condition switches
 Leave out the value, writing just `switch { … }`, and each `case` holds a boolean condition instead. The first case whose condition is true runs. This is a tidy replacement for a long `if`/`else if` chain.

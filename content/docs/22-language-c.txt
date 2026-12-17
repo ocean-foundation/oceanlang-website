@@ -10,20 +10,22 @@ An expected failure, such as a missing file or text that isn't a number, is retu
 
 A failure that should never happen, such as an index out of range or a broken assumption, is a panic. A panic prints a message, the source location, and a call trace, then ends the program with exit status 1 unless something recovers it.
 
---- result | Result<T>
-`Result<T>` is a built-in enum with two variants: `Result<T>.value(x)` holds a successful result and `Result<T>.error(message)` holds an error message string. It has methods for the common ways of handling it.
+--- result | Error and Result<V, E = string>
+`Error` is a built-in interface requiring a single method: `String() string`. `string` itself implements `Error`, so plain error messages work out of the box, and any custom struct or enum with a `String() string` method can be used as an error type.
+
+`Result<V, E Error = string>` is a built-in enum with two variants: `.value(x)` holds a successful value of type `V`, and `.error(e)` holds an error of type `E` (constrained by `Error`, defaulting to `string`—so `Result<V>` is identical to `Result<V, string>`). Use `Result<V, Error>` when a function may return several different error types. It has methods for the common ways of handling it.
 @table
 Method | On a value | On an error
-`unwrap()` | Returns the value | Panics with the error message
+`unwrap()` | Returns the value | Panics with `e.String()`
 `unwrapOrElse(fallback)` | Returns the value | Returns `fallback`
 `unwrapOrZero()` | Returns the value | Returns the type's default value
 `hasError()` | `false` | `true`
-`error()` | Panics | Returns the error message
+`error()` | Panics | Returns the error value (`E`)
 @after
 `unwrapOrElse` takes a plain value, not a function, and that value is always evaluated, even when the result is a success.
 
 --- handling | Handling a Result
-Use `unwrap()` when an error really is unexpected and stopping is the right response, as in a quick script. When you can do something sensible instead, check `hasError()`, use a fallback, or `match` on the two variants.
+Use `unwrap()` when an error really is unexpected and stopping is the right response, as in a quick script. When you can do something sensible instead, check `hasError()`, use a fallback, bind with `if (res == .value(v))`, or `match` on the two variants.
 ```code
 // check: run
 // expect: 42
@@ -38,35 +40,79 @@ func main() {
     io.Println(io.ParseInt("forty").unwrapOrElse(0));
 
     match (io.ParseInt("seven")) {
-        Result.value(n) => io.Println(n);
-        Result.error(message) => io.Printfln("could not read \"seven\": {}", message);
+        .value(n) => io.Println(n);
+        .error(message) => io.Printfln("could not read \"seven\": {}", message);
     }
 }
 ```
 
---- returning | Returning a Result
-Your own functions return errors the same way: declare a `Result<T>` result type and construct one of its variants. To pass an error from a call on to your own caller, check it and return a new error. When the payload types differ, extract the message with `error()`.
+--- try | Propagating errors and absence with try
+Prefix `try` unwraps a `Result<V, E>` or `Optional<T>` and returns early from the enclosing function on failure—without boilerplate `if (r.hasError())` checks.
+
+- On a `Result<V, E>`, `try r` yields `V` on `.value(v)` and returns `.error(e)` on failure. The enclosing function must return a single `Result<W, F>` where `E` converts safely to `F` (identical types, boxing a concrete error into `Error`, or statically widening an interface).
+- On an `Optional<T>`, `try o` yields `T` on `.value(v)` and returns `.none` if the function returns a single `Optional<U>`, or executes `return;` if the function has no results or all named results (preserving their current values).
+
+Postfix operations bind tighter than `try`: `try f().g()` applies `try` to the result of `g()`, while `(try f()).g()` calls `g()` on the unwrapped payload.
 ```code
 // check: run
 // expect: 1.50
 // expect: error: cannot divide by zero
+// expect: -1 false
 package main;
 
 import "io";
 
 func ratio(a, b string) Result<float> {
-    top := io.ParseFloat(a);
-    if (top.hasError()) return Result<float>.error(top.error());
-    bottom := io.ParseFloat(b);
-    if (bottom.hasError()) return Result<float>.error(bottom.error());
-    if (bottom.unwrap() == 0) return Result<float>.error("cannot divide by zero");
-    return Result<float>.value(top.unwrap() / bottom.unwrap());
+    top := try io.ParseFloat(a);
+    bottom := try io.ParseFloat(b);
+    if (bottom == 0) return .error("cannot divide by zero");
+    return .value(top / bottom);
+}
+
+func firstPositive(o Optional<int>) (value int, found bool) {
+    value = -1;
+    v := try o;
+    if (v <= 0) return;
+    return v, true;
 }
 
 func main() {
     io.Println(ratio("3", "2").unwrap());
-    result := ratio("1", "0");
-    if (result.hasError()) io.Println("error: ", result.error());
+    if (ratio("1", "0") == .error(msg)) io.Println("error: ", msg);
+    v, ok := firstPositive(null);
+    io.Println(v, " ", ok);
+}
+```
+@after
+`try` is a normal early return, not a panic: registered `defer` calls run as usual, and any expression or defer registration that depends on a failing `try` is skipped.
+
+--- returning | Custom error types
+To return structured errors, implement `String() string` on your error type and pass it as the second type argument to `Result`, or box it into `Result<T, Error>`.
+```code
+// check: run
+// expect: invalid input
+package main;
+
+import "io";
+
+enum ParseError { Invalid }
+
+func (e ParseError) String() string {
+    return "invalid input";
+}
+
+func parsePositive(n int) Result<int, ParseError> {
+    if (n <= 0) return .error(.Invalid);
+    return .value(n);
+}
+
+func checked(n int) Result<bool, Error> {
+    v := try parsePositive(n);
+    return .value(v > 10);
+}
+
+func main() {
+    if (checked(-1) == .error(err)) io.Println(err.String());
 }
 ```
 
@@ -299,7 +345,7 @@ func main() {
 Every type supports `==` and `!=`, so `indexOf` works for any `T`. Other operators are allowed only if the constraint guarantees them for every permitted type: `int | float` allows arithmetic and ordering, while an unconstrained `T` allows only equality. The compiler checks generic function bodies even if they are never called.
 
 --- constraints | Constraints
-A constraint can be an interface with methods (the type must have those methods), a type-list interface or an inline type list such as `int | float`, a `~T` underlying-type match, or a generic struct family as described below. Type parameters that share a constraint can be grouped, as in `<K, V any>`. Leaving the constraint off is the same as writing `any`.
+A constraint can be an interface with methods (the type must have those methods), a type-list interface or an inline type list such as `int | float`, a `~T` underlying-type match, or a generic struct or enum family as described below. Type parameters that share a constraint can be grouped, as in `<K, V any>`, and trailing parameters may declare defaults, as in `enum Result<V, E Error = string>`. Leaving the constraint off is the same as writing `any`.
 
 --- structs | Generic structs
 Structs take type parameters the same way. Every use of the struct names its type arguments, such as `Stack<string>`. Methods of a generic struct name the parameters in the receiver, `(s *Stack<T>)`, and can use `T` throughout.

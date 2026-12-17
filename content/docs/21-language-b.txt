@@ -97,6 +97,37 @@ Form | Effect
 @after
 Dot imports save typing but can make it unclear where a name comes from, and two dot-imported packages that export the same name make that name ambiguous. Blank imports are for packages whose global initializers do work you need.
 
+--- use | Bringing names into scope with use
+`use` brings specific declarations from an imported package—or variants from an enum—into the current file or block without importing an entire package into file scope. Write a single item, a braced group (with optional `as` aliases), or `*` for every accessible member.
+```code
+// check: run
+// expect: 5.00
+// expect: go
+package main;
+
+import "io";
+import "math";
+
+use math.{Sqrt as root};
+
+enum Signal { Stop, Go }
+
+func describe(s Signal) string {
+    use Signal.*;
+    return match (s) {
+        Go => "go",
+        Stop => "stop",
+    };
+}
+
+func main() {
+    io.Println(root(25.0));
+    io.Println(describe(Signal.Go));
+}
+```
+@after
+`use` works at file scope (where `@target` is also allowed) and inside any block, taking effect immediately after the semicolon through the end of that scope. Block-level `use` bindings can shadow outer names; duplicate bindings in the same scope are errors. `use` introduces no new package dependency, storage, or re-export, and original qualified names such as `math.Sqrt` remain usable. Elsewhere, `use` is an ordinary identifier (so a struct field or variable may still be named `use`).
+
 --- resolution | Where imports come from
 The compiler looks for an import path in three places: packages inside the current module, the standard library (in the installation's `src` directory, or wherever `OCEAN_SRC` points), and external modules declared in `ocean.mod` and fetched ahead of time with `ocean fetch`. External dependencies are covered on the packages and modules tooling page.
 
@@ -796,7 +827,7 @@ title: Enums & match
 desc: Model values that can be one of several variants, each with its own data, and take them apart with match.
 
 --- declaring | Declaring an enum
-An enum lists the variants a value can be. Each variant can carry its own data: nothing (a unit variant), a list of positional values (a tuple variant), named fields (a record variant), or a fixed value set in the declaration. Variants belong to their enum, so you always write them qualified, as `Shape.Circle`, and two enums can reuse the same variant names.
+An enum lists the variants a value can be. Each variant can carry its own data: nothing (a unit variant), a list of positional values (a tuple variant), named fields (a record variant), or a fixed value set in the declaration. Variants belong to their enum, so two enums can reuse the same variant names. You can write them qualified (`Shape.Circle`), with a leading dot (`.Circle`) whenever the enum type is known from context, or unqualified after bringing them into scope with `use`.
 ```code
 // check: run
 // expect: Shape.Dot
@@ -821,11 +852,41 @@ func main() {
 @after
 Enums are not integers in disguise. A fixed variant, declared as `One := 1` or `Red: []int = {255, 0, 0}`, is still a variant that carries that value, not a numeric constant. The data inside a variant can't be modified after creation.
 
+--- contextual | Contextual variants
+Whenever the compiler already knows the enum type—from a variable's type, assignment target, function parameter or return type, `match` or `switch` subject, `==`/`!=` sibling, ternary branch, or map key—you can omit the enum name and write a leading dot: `.Red`, `.Circle(1.5)`, or `.Rect{w: 2, h: 3}`. Lookup is confined to that expected enum and never searches across unrelated enums.
+```code
+// check: run
+// expect: Color.Green
+// expect: 2
+package main;
+
+import "io";
+
+enum Color { Red, Green, Blue }
+
+func next(c Color) Color {
+    if (c == .Red) return .Green;
+    return c == .Green ? .Blue : .Red;
+}
+
+func main() {
+    c: Color = .Red;
+    io.Println(next(c));
+    counts := map[Color]int{.Red: 1, .Green: 2};
+    io.Println(counts[.Green]);
+}
+```
+@after
+The enum type must be known statically: `x := .Red;` and `.Red == .Blue` are errors because neither side names an enum. For an `Optional<Color>`, a leading dot selects variants of `Optional` itself (`.none` or `.value(.Red)`), not `Color` directly.
+
 --- match | Taking enums apart with match
-`match` checks which variant a value holds and runs the matching arm. Each arm is a pattern, `=>`, and a statement or a block. Patterns can bind the variant's data to names: positional names for a tuple, and field names for a record (or `alias = field` to bind a field under a different name). Use `_` to ignore a position. An arm written as just the enum's name, such as `Shape => …`, is the default and matches anything not handled earlier.
+`match` checks which variant a value holds and runs the matching arm. Patterns can use qualified names (`Shape.Circle(r)`), leading-dot names (`.Circle(r)`), or `use`-bound variants. Tuple patterns bind positions (using `_` to ignore a position), and record patterns bind named fields (or `alias = field`). Separate multiple patterns with `|` when they bind the same names with identical types. `_ =>` (or the enum name, `Shape =>`) is the default arm.
+
+`match` works both as a **statement** (each arm is a statement or block) and as an **expression** (arms are comma-separated values). Incomplete coverage is a warning on a `match` statement and a compile-time error on a `match` expression.
 ```code
 // check: run
 // expect: 3.00 6.00 0.00
+// expect: 10
 package main;
 
 import "io";
@@ -836,27 +897,41 @@ enum Shape {
     Rect{w, h int},
 }
 
+enum Input {
+    Down(int, int),
+    Up(int, int),
+    Leave,
+}
+
 func area(s Shape) float {
-    match (s) {
-        Shape.Circle(r) => return 3.0 * r * r;
-        Shape.Rect{width = w, height = h} => {
-            return (width * height) -> float;
-        }
-        Shape => return 0.0;
+    return match (s) {
+        .Circle(r) => 3.0 * r * r,
+        .Rect{width = w, height = h} => (width * height) -> float,
+        _ => 0.0,
+    };
+}
+
+func firstX(e Input) int {
+    match (e) {
+        .Down(x, _) | .Up(x, _) => return x;
+        .Leave => return 0;
     }
 }
 
 func main() {
-    io.Println(area(Shape.Circle(1.0)), area(Shape.Rect{w: 2, h: 3}), area(Shape.Dot));
+    io.Println(area(.Circle(1.0)), area(.Rect{w: 2, h: 3}), area(.Dot));
+    io.Println(firstX(.Up(10, 20)));
 }
 ```
 @after
-The compiler warns when a `match` without a default arm leaves out a variant, so adding a variant later points you to every place that needs updating. When every arm returns, the compiler knows the function can't fall off the end.
+When every arm of an exhaustive `match` statement returns, the compiler knows the function can't fall off the end.
 
---- testing-variants | Checking and extracting a single variant
-To test which variant a value holds without a full `match`, compare it with the bare variant: `shape == Shape.Circle` is true for any circle. Comparing with a complete value, `shape == Shape.Circle(1.0)`, also compares the data.
+--- testing-variants | Checking, binding, and extracting a single variant
+To test which variant a value holds without a full `match`, compare it with the bare variant: `shape == .Circle` is true for any circle (and never evaluates a fixed variant's payload). Comparing with a complete value, `shape == .Circle(1.0)`, also compares the data.
 
-To pull the data out directly, use an extraction: `radius := shape.(Shape.Circle);`. A tuple with several values unpacks into several names, and a record can be unpacked by field name. Extraction assumes you know the variant: if the value holds a different one, the program stops immediately. Check first, or use `match`.
+Inside an `if` condition, comparing with a payload pattern binds the payload directly: `if (event == .Move(dx, dy))` or `if (event == .Click{cx = x, y} && y > 0)`. The bound variables are scoped to subsequent `&&` terms and the `if` body, not the `else` branch. To compare against an existing variable instead of binding a new one, parenthesize the constructor: `if (event == (.Key(k)))`. Bare `true` and `false` in a payload also remain value comparisons (`if (o == .value(true))`).
+
+To pull the data out directly when you already know the variant, use an extraction: `dx, dy := move.(.Move);` (or `move.(Event.Move)`). If the value holds a different variant, the program traps immediately.
 ```code
 // check: run
 // expect: 7 8 1 9
@@ -872,11 +947,10 @@ enum Event {
 
 func main() {
     move := Event.Move(7, 8);
-    dx, dy := move.(Event.Move);
+    dx, dy := move.(.Move);
 
     click := Event.Click{x: 1, y: 9};
-    if (click == Event.Click) {
-        x, y := click.(Event.Click{x, y});
+    if (click == .Click{x, y} && y > 0) {
         io.Println(dx, dy, x, y);
     }
 }
@@ -906,9 +980,11 @@ func main() {
 An enum can take type parameters, written in angle brackets after its name. When creating a value you supply the type arguments, `Tree<int>.Node(5)`. In patterns and extractions the type arguments can be left out, because they are known from the value being matched. Each set of type arguments makes a distinct type.
 
 --- optional | Optional<T>
-`Optional<T>` is a built-in generic enum for a value that may be absent. It has two variants, `Optional<T>.value(x)` and `Optional<T>.none`. `none` is equal to `null`, so you can assign `null` to an optional and test `opt == null`. An optional declared without a value is `none`.
+`Optional<T>` is a built-in generic enum for a value that may be absent. It has two variants, `.none` and `.value(x)`. `none` is equal to `null`, so you can assign `null` to an optional and test `opt == null`. An optional declared without a value is `.none`.
 
-`hasValue()` reports whether a value is present, and `unwrap()` returns it, panicking if there is none. Use `match` to handle both cases at once.
+Where an `Optional<T>` is expected (such as a return value, assignment, or parameter), a plain `T` value wraps automatically into `.value(x)`. Implicit wrapping applies to a single layer only—an `int` does not double-wrap into `Optional<Optional<int>>`.
+
+`hasValue()` reports whether a value is present, `unwrap()` returns it (panicking on `.none`), `try` propagates `.none` out of an enclosing function, and `if (o == .value(x))` or `match` handles both cases explicitly.
 ```code
 // check: run
 // expect: found 3
@@ -919,21 +995,20 @@ import "io";
 
 func find(items []string, wanted string) Optional<int> {
     for (i, item := range items) {
-        if (item == wanted) return Optional<int>.value(i);
+        if (item == wanted) return i;
     }
     return null;
 }
 
 func main() {
     items := []string{"rope", "sail", "oar", "net"};
-    match (find(items, "net")) {
-        Optional.value(index) => io.Println("found ", index);
-        Optional.none => io.Println("missing");
+    if (find(items, "net") == .value(index)) {
+        io.Println("found ", index);
     }
-    if (!find(items, "anchor").hasValue()) io.Println("missing");
+    if (find(items, "anchor") == .none) io.Println("missing");
 }
 ```
 @after
-The other built-in enum, `Result<T>`, carries either a value or an error message. It is the standard way to report recoverable errors, and has its own section on the errors page.
+The other built-in enum, `Result<V, E = string>`, carries either a value or an error. It is the standard way to report recoverable errors, and has its own section on the errors page alongside `Error` and `try`.
 @links
-Errors and Result -> /docs/language/errors/
+Errors, Result, and try -> /docs/language/errors/

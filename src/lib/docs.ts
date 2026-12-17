@@ -548,7 +548,7 @@ export const docs: Doc[] = [
         "text": "`range` visits each element of an array, dynamic array, string, or map. With two variables, an array or string loop receives the index and a copy of the element, and a map loop receives each key and a copy of its value. With one variable, you get only the index (or only the key). Use `_` for a position you don't need.",
         "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    values := []int{10, 20, 30};\n    for (i, value := range values) {\n        if (i < 2) io.Printfln(\"{}: {}\", i, value);\n    }\n    total := 0;\n    for (_, value := range values) {\n        total += value;\n    }\n    io.Println(total - 30);\n}",
         "note": "",
-        "after": "The collection expression is evaluated once, before the loop starts. Because each element is copied into the loop variable, changing that variable does not change the collection; assign through an index, such as `values[i] = …`, when you mean to. The loop walks a snapshot of the collection (for arrays, dynamic arrays, strings, and maps alike), so modifying, resizing, or freeing the original collection during the loop does not disturb traversal. Map loops visit entries in no particular order. Strings are traversed byte by byte."
+        "after": "The collection expression is evaluated once, before the loop starts. Because each element is copied into the loop variable, changing that variable does not change the collection; assign through an index, such as `values[i] = …`, when you mean to. Arrays, dynamic arrays, strings, maps, and fixed-size buffers (`buffer<T, N>`) walk a snapshot of the collection, so modifying, resizing, or freeing the original collection during the loop does not disturb traversal. Runtime-sized buffers (`buffer<T, n>`, including `p -> buffer<T, n>` cast views) are live views over their backing storage: their base address and length are captured once at loop entry, and writes through the backing storage are visible to later iterations. Map loops visit entries in no particular order. Strings are traversed byte by byte."
       },
       {
         "id": "break-continue",
@@ -563,7 +563,7 @@ export const docs: Doc[] = [
         "text": "A `switch` compares a value against each `case` in order and runs the first one that matches. A case can list several values separated by commas. Cases do not fall through into the next one: no `break` is needed. If you want to continue into the following case body, write `fallthrough;` as the last statement of a case. The `default` case runs when nothing else matches, wherever it is written.",
         "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    status := 2;\n    switch (status) {\n        case 0:\n            io.Println(\"ready\");\n        case 1, 2:\n            io.Println(\"busy\");\n        default:\n            io.Println(\"unknown\");\n    }\n}",
         "note": "",
-        "after": "For choosing by the runtime type of a value there is a type switch, `switch (v := value.(type))`, covered on the interfaces page. Enums use `match`, covered on the enums page."
+        "after": "For choosing by the runtime type of a value there is a type switch, `switch (v := value.(type))`, covered on the interfaces page. On an enum value, `switch` accepts bare variant selectors such as `case .Circle:` to match by tag; for destructuring payloads or producing a value, use `match`, covered on the enums page."
       },
       {
         "id": "condition-switch",
@@ -740,6 +740,14 @@ export const docs: Doc[] = [
             ]
           ]
         }
+      },
+      {
+        "id": "use",
+        "title": "Bringing names into scope with use",
+        "text": "`use` brings specific declarations from an imported package—or variants from an enum—into the current file or block without importing an entire package into file scope. Write a single item, a braced group (with optional `as` aliases), or `*` for every accessible member.",
+        "code": "package main;\n\nimport \"io\";\nimport \"math\";\n\nuse math.{Sqrt as root};\n\nenum Signal { Stop, Go }\n\nfunc describe(s Signal) string {\n    use Signal.*;\n    return match (s) {\n        Go => \"go\",\n        Stop => \"stop\",\n    };\n}\n\nfunc main() {\n    io.Println(root(25.0));\n    io.Println(describe(Signal.Go));\n}",
+        "note": "",
+        "after": "`use` works at file scope (where `@target` is also allowed) and inside any block, taking effect immediately after the semicolon through the end of that scope. Block-level `use` bindings can shadow outer names; duplicate bindings in the same scope are errors. `use` introduces no new package dependency, storage, or re-export, and original qualified names such as `math.Sqrt` remain usable. Elsewhere, `use` is an ordinary identifier (so a struct field or variable may still be named `use`)."
       },
       {
         "id": "resolution",
@@ -1165,24 +1173,32 @@ export const docs: Doc[] = [
       {
         "id": "declaring",
         "title": "Declaring an enum",
-        "text": "An enum lists the variants a value can be. Each variant can carry its own data: nothing (a unit variant), a list of positional values (a tuple variant), named fields (a record variant), or a fixed value set in the declaration. Variants belong to their enum, so you always write them qualified, as `Shape.Circle`, and two enums can reuse the same variant names.",
+        "text": "An enum lists the variants a value can be. Each variant can carry its own data: nothing (a unit variant), a list of positional values (a tuple variant), named fields (a record variant), or a fixed value set in the declaration. Variants belong to their enum, so two enums can reuse the same variant names. You can write them qualified (`Shape.Circle`), with a leading dot (`.Circle`) whenever the enum type is known from context, or unqualified after bringing them into scope with `use`.",
         "code": "package main;\n\nimport \"io\";\n\nenum Shape {\n    Dot,\n    Circle(float),\n    Rect{w, h int},\n}\n\nfunc main() {\n    io.Println(Shape.Dot);\n    io.Println(Shape.Circle(1.5));\n    io.Println(Shape.Rect{w: 2, h: 3});\n}",
         "note": "",
         "after": "Enums are not integers in disguise. A fixed variant, declared as `One := 1` or `Red: []int = {255, 0, 0}`, is still a variant that carries that value, not a numeric constant. The data inside a variant can't be modified after creation."
       },
       {
+        "id": "contextual",
+        "title": "Contextual variants",
+        "text": "Whenever the compiler already knows the enum type—from a variable's type, assignment target, function parameter or return type, `match` or `switch` subject, `==`/`!=` sibling, ternary branch, or map key—you can omit the enum name and write a leading dot: `.Red`, `.Circle(1.5)`, or `.Rect{w: 2, h: 3}`. Lookup is confined to that expected enum and never searches across unrelated enums.",
+        "code": "package main;\n\nimport \"io\";\n\nenum Color { Red, Green, Blue }\n\nfunc next(c Color) Color {\n    if (c == .Red) return .Green;\n    return c == .Green ? .Blue : .Red;\n}\n\nfunc main() {\n    c: Color = .Red;\n    io.Println(next(c));\n    counts := map[Color]int{.Red: 1, .Green: 2};\n    io.Println(counts[.Green]);\n}",
+        "note": "",
+        "after": "The enum type must be known statically: `x := .Red;` and `.Red == .Blue` are errors because neither side names an enum. For an `Optional<Color>`, a leading dot selects variants of `Optional` itself (`.none` or `.value(.Red)`), not `Color` directly."
+      },
+      {
         "id": "match",
         "title": "Taking enums apart with match",
-        "text": "`match` checks which variant a value holds and runs the matching arm. Each arm is a pattern, `=>`, and a statement or a block. Patterns can bind the variant's data to names: positional names for a tuple, and field names for a record (or `alias = field` to bind a field under a different name). Use `_` to ignore a position. An arm written as just the enum's name, such as `Shape => …`, is the default and matches anything not handled earlier.",
-        "code": "package main;\n\nimport \"io\";\n\nenum Shape {\n    Dot,\n    Circle(float),\n    Rect{w, h int},\n}\n\nfunc area(s Shape) float {\n    match (s) {\n        Shape.Circle(r) => return 3.0 * r * r;\n        Shape.Rect{width = w, height = h} => {\n            return (width * height) -> float;\n        }\n        Shape => return 0.0;\n    }\n}\n\nfunc main() {\n    io.Println(area(Shape.Circle(1.0)), area(Shape.Rect{w: 2, h: 3}), area(Shape.Dot));\n}",
+        "text": "`match` checks which variant a value holds and runs the matching arm. Patterns can use qualified names (`Shape.Circle(r)`), leading-dot names (`.Circle(r)`), or `use`-bound variants. Tuple patterns bind positions (using `_` to ignore a position), and record patterns bind named fields (or `alias = field`). Separate multiple patterns with `|` when they bind the same names with identical types. `_ =>` (or the enum name, `Shape =>`) is the default arm.\n\n`match` works both as a **statement** (each arm is a statement or block) and as an **expression** (arms are comma-separated values). Incomplete coverage is a warning on a `match` statement and a compile-time error on a `match` expression.",
+        "code": "package main;\n\nimport \"io\";\n\nenum Shape {\n    Dot,\n    Circle(float),\n    Rect{w, h int},\n}\n\nenum Input {\n    Down(int, int),\n    Up(int, int),\n    Leave,\n}\n\nfunc area(s Shape) float {\n    return match (s) {\n        .Circle(r) => 3.0 * r * r,\n        .Rect{width = w, height = h} => (width * height) -> float,\n        _ => 0.0,\n    };\n}\n\nfunc firstX(e Input) int {\n    match (e) {\n        .Down(x, _) | .Up(x, _) => return x;\n        .Leave => return 0;\n    }\n}\n\nfunc main() {\n    io.Println(area(.Circle(1.0)), area(.Rect{w: 2, h: 3}), area(.Dot));\n    io.Println(firstX(.Up(10, 20)));\n}",
         "note": "",
-        "after": "The compiler warns when a `match` without a default arm leaves out a variant, so adding a variant later points you to every place that needs updating. When every arm returns, the compiler knows the function can't fall off the end."
+        "after": "When every arm of an exhaustive `match` statement returns, the compiler knows the function can't fall off the end."
       },
       {
         "id": "testing-variants",
-        "title": "Checking and extracting a single variant",
-        "text": "To test which variant a value holds without a full `match`, compare it with the bare variant: `shape == Shape.Circle` is true for any circle. Comparing with a complete value, `shape == Shape.Circle(1.0)`, also compares the data.\n\nTo pull the data out directly, use an extraction: `radius := shape.(Shape.Circle);`. A tuple with several values unpacks into several names, and a record can be unpacked by field name. Extraction assumes you know the variant: if the value holds a different one, the program stops immediately. Check first, or use `match`.",
-        "code": "package main;\n\nimport \"io\";\n\nenum Event {\n    Load,\n    Move(int, int),\n    Click{x, y int},\n}\n\nfunc main() {\n    move := Event.Move(7, 8);\n    dx, dy := move.(Event.Move);\n\n    click := Event.Click{x: 1, y: 9};\n    if (click == Event.Click) {\n        x, y := click.(Event.Click{x, y});\n        io.Println(dx, dy, x, y);\n    }\n}",
+        "title": "Checking, binding, and extracting a single variant",
+        "text": "To test which variant a value holds without a full `match`, compare it with the bare variant: `shape == .Circle` is true for any circle (and never evaluates a fixed variant's payload). Comparing with a complete value, `shape == .Circle(1.0)`, also compares the data.\n\nInside an `if` condition, comparing with a payload pattern binds the payload directly: `if (event == .Move(dx, dy))` or `if (event == .Click{cx = x, y} && y > 0)`. The bound variables are scoped to subsequent `&&` terms and the `if` body, not the `else` branch. To compare against an existing variable instead of binding a new one, parenthesize the constructor: `if (event == (.Key(k)))`. Bare `true` and `false` in a payload also remain value comparisons (`if (o == .value(true))`).\n\nTo pull the data out directly when you already know the variant, use an extraction: `dx, dy := move.(.Move);` (or `move.(Event.Move)`). If the value holds a different variant, the program traps immediately.",
+        "code": "package main;\n\nimport \"io\";\n\nenum Event {\n    Load,\n    Move(int, int),\n    Click{x, y int},\n}\n\nfunc main() {\n    move := Event.Move(7, 8);\n    dx, dy := move.(.Move);\n\n    click := Event.Click{x: 1, y: 9};\n    if (click == .Click{x, y} && y > 0) {\n        io.Println(dx, dy, x, y);\n    }\n}",
         "note": ""
       },
       {
@@ -1202,13 +1218,13 @@ export const docs: Doc[] = [
       {
         "id": "optional",
         "title": "Optional<T>",
-        "text": "`Optional<T>` is a built-in generic enum for a value that may be absent. It has two variants, `Optional<T>.value(x)` and `Optional<T>.none`. `none` is equal to `null`, so you can assign `null` to an optional and test `opt == null`. An optional declared without a value is `none`.\n\n`hasValue()` reports whether a value is present, and `unwrap()` returns it, panicking if there is none. Use `match` to handle both cases at once.",
-        "code": "package main;\n\nimport \"io\";\n\nfunc find(items []string, wanted string) Optional<int> {\n    for (i, item := range items) {\n        if (item == wanted) return Optional<int>.value(i);\n    }\n    return null;\n}\n\nfunc main() {\n    items := []string{\"rope\", \"sail\", \"oar\", \"net\"};\n    match (find(items, \"net\")) {\n        Optional.value(index) => io.Println(\"found \", index);\n        Optional.none => io.Println(\"missing\");\n    }\n    if (!find(items, \"anchor\").hasValue()) io.Println(\"missing\");\n}",
+        "text": "`Optional<T>` is a built-in generic enum for a value that may be absent. It has two variants, `.none` and `.value(x)`. `none` is equal to `null`, so you can assign `null` to an optional and test `opt == null`. An optional declared without a value is `.none`.\n\nWhere an `Optional<T>` is expected (such as a return value, assignment, or parameter), a plain `T` value wraps automatically into `.value(x)`. Implicit wrapping applies to a single layer only—an `int` does not double-wrap into `Optional<Optional<int>>`.\n\n`hasValue()` reports whether a value is present, `unwrap()` returns it (panicking on `.none`), `try` propagates `.none` out of an enclosing function, and `if (o == .value(x))` or `match` handles both cases explicitly.",
+        "code": "package main;\n\nimport \"io\";\n\nfunc find(items []string, wanted string) Optional<int> {\n    for (i, item := range items) {\n        if (item == wanted) return i;\n    }\n    return null;\n}\n\nfunc main() {\n    items := []string{\"rope\", \"sail\", \"oar\", \"net\"};\n    if (find(items, \"net\") == .value(index)) {\n        io.Println(\"found \", index);\n    }\n    if (find(items, \"anchor\") == .none) io.Println(\"missing\");\n}",
         "note": "",
-        "after": "The other built-in enum, `Result<T>`, carries either a value or an error message. It is the standard way to report recoverable errors, and has its own section on the errors page.",
+        "after": "The other built-in enum, `Result<V, E = string>`, carries either a value or an error. It is the standard way to report recoverable errors, and has its own section on the errors page alongside `Error` and `try`.",
         "links": [
           {
-            "label": "Errors and Result",
+            "label": "Errors, Result, and try",
             "href": "/docs/language/errors/"
           }
         ]
@@ -1230,8 +1246,8 @@ export const docs: Doc[] = [
       },
       {
         "id": "result",
-        "title": "Result<T>",
-        "text": "`Result<T>` is a built-in enum with two variants: `Result<T>.value(x)` holds a successful result and `Result<T>.error(message)` holds an error message string. It has methods for the common ways of handling it.",
+        "title": "Error and Result<V, E = string>",
+        "text": "`Error` is a built-in interface requiring a single method: `String() string`. `string` itself implements `Error`, so plain error messages work out of the box, and any custom struct or enum with a `String() string` method can be used as an error type.\n\n`Result<V, E Error = string>` is a built-in enum with two variants: `.value(x)` holds a successful value of type `V`, and `.error(e)` holds an error of type `E` (constrained by `Error`, defaulting to `string`—so `Result<V>` is identical to `Result<V, string>`). Use `Result<V, Error>` when a function may return several different error types. It has methods for the common ways of handling it.",
         "code": "",
         "note": "",
         "after": "`unwrapOrElse` takes a plain value, not a function, and that value is always evaluated, even when the result is a success.",
@@ -1245,7 +1261,7 @@ export const docs: Doc[] = [
             [
               "`unwrap()`",
               "Returns the value",
-              "Panics with the error message"
+              "Panics with `e.String()`"
             ],
             [
               "`unwrapOrElse(fallback)`",
@@ -1265,7 +1281,7 @@ export const docs: Doc[] = [
             [
               "`error()`",
               "Panics",
-              "Returns the error message"
+              "Returns the error value (`E`)"
             ]
           ]
         }
@@ -1273,15 +1289,23 @@ export const docs: Doc[] = [
       {
         "id": "handling",
         "title": "Handling a Result",
-        "text": "Use `unwrap()` when an error really is unexpected and stopping is the right response, as in a quick script. When you can do something sensible instead, check `hasError()`, use a fallback, or `match` on the two variants.",
-        "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    io.Println(io.ParseInt(\"42\").unwrap());\n    io.Println(io.ParseInt(\"forty\").unwrapOrElse(0));\n\n    match (io.ParseInt(\"seven\")) {\n        Result.value(n) => io.Println(n);\n        Result.error(message) => io.Printfln(\"could not read \\\"seven\\\": {}\", message);\n    }\n}",
+        "text": "Use `unwrap()` when an error really is unexpected and stopping is the right response, as in a quick script. When you can do something sensible instead, check `hasError()`, use a fallback, bind with `if (res == .value(v))`, or `match` on the two variants.",
+        "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    io.Println(io.ParseInt(\"42\").unwrap());\n    io.Println(io.ParseInt(\"forty\").unwrapOrElse(0));\n\n    match (io.ParseInt(\"seven\")) {\n        .value(n) => io.Println(n);\n        .error(message) => io.Printfln(\"could not read \\\"seven\\\": {}\", message);\n    }\n}",
         "note": ""
       },
       {
+        "id": "try",
+        "title": "Propagating errors and absence with try",
+        "text": "Prefix `try` unwraps a `Result<V, E>` or `Optional<T>` and returns early from the enclosing function on failure—without boilerplate `if (r.hasError())` checks.\n\n- On a `Result<V, E>`, `try r` yields `V` on `.value(v)` and returns `.error(e)` on failure. The enclosing function must return a single `Result<W, F>` where `E` converts safely to `F` (identical types, boxing a concrete error into `Error`, or statically widening an interface). - On an `Optional<T>`, `try o` yields `T` on `.value(v)` and returns `.none` if the function returns a single `Optional<U>`, or executes `return;` if the function has no results or all named results (preserving their current values).\n\nPostfix operations bind tighter than `try`: `try f().g()` applies `try` to the result of `g()`, while `(try f()).g()` calls `g()` on the unwrapped payload.",
+        "code": "package main;\n\nimport \"io\";\n\nfunc ratio(a, b string) Result<float> {\n    top := try io.ParseFloat(a);\n    bottom := try io.ParseFloat(b);\n    if (bottom == 0) return .error(\"cannot divide by zero\");\n    return .value(top / bottom);\n}\n\nfunc firstPositive(o Optional<int>) (value int, found bool) {\n    value = -1;\n    v := try o;\n    if (v <= 0) return;\n    return v, true;\n}\n\nfunc main() {\n    io.Println(ratio(\"3\", \"2\").unwrap());\n    if (ratio(\"1\", \"0\") == .error(msg)) io.Println(\"error: \", msg);\n    v, ok := firstPositive(null);\n    io.Println(v, \" \", ok);\n}",
+        "note": "",
+        "after": "`try` is a normal early return, not a panic: registered `defer` calls run as usual, and any expression or defer registration that depends on a failing `try` is skipped."
+      },
+      {
         "id": "returning",
-        "title": "Returning a Result",
-        "text": "Your own functions return errors the same way: declare a `Result<T>` result type and construct one of its variants. To pass an error from a call on to your own caller, check it and return a new error. When the payload types differ, extract the message with `error()`.",
-        "code": "package main;\n\nimport \"io\";\n\nfunc ratio(a, b string) Result<float> {\n    top := io.ParseFloat(a);\n    if (top.hasError()) return Result<float>.error(top.error());\n    bottom := io.ParseFloat(b);\n    if (bottom.hasError()) return Result<float>.error(bottom.error());\n    if (bottom.unwrap() == 0) return Result<float>.error(\"cannot divide by zero\");\n    return Result<float>.value(top.unwrap() / bottom.unwrap());\n}\n\nfunc main() {\n    io.Println(ratio(\"3\", \"2\").unwrap());\n    result := ratio(\"1\", \"0\");\n    if (result.hasError()) io.Println(\"error: \", result.error());\n}",
+        "title": "Custom error types",
+        "text": "To return structured errors, implement `String() string` on your error type and pass it as the second type argument to `Result`, or box it into `Result<T, Error>`.",
+        "code": "package main;\n\nimport \"io\";\n\nenum ParseError { Invalid }\n\nfunc (e ParseError) String() string {\n    return \"invalid input\";\n}\n\nfunc parsePositive(n int) Result<int, ParseError> {\n    if (n <= 0) return .error(.Invalid);\n    return .value(n);\n}\n\nfunc checked(n int) Result<bool, Error> {\n    v := try parsePositive(n);\n    return .value(v > 10);\n}\n\nfunc main() {\n    if (checked(-1) == .error(err)) io.Println(err.String());\n}",
         "note": ""
       },
       {
@@ -1385,7 +1409,7 @@ export const docs: Doc[] = [
       {
         "id": "constraints",
         "title": "Constraints",
-        "text": "A constraint can be an interface with methods (the type must have those methods), a type-list interface or an inline type list such as `int | float`, a `~T` underlying-type match, or a generic struct family as described below. Type parameters that share a constraint can be grouped, as in `<K, V any>`. Leaving the constraint off is the same as writing `any`.",
+        "text": "A constraint can be an interface with methods (the type must have those methods), a type-list interface or an inline type list such as `int | float`, a `~T` underlying-type match, or a generic struct or enum family as described below. Type parameters that share a constraint can be grouped, as in `<K, V any>`, and trailing parameters may declare defaults, as in `enum Result<V, E Error = string>`. Leaving the constraint off is the same as writing `any`.",
         "code": "",
         "note": ""
       },
