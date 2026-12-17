@@ -1,5 +1,16 @@
 === v0.7.0
-This release completes the transition to Ocean's `@` attribute syntax by removing all pre-v0.6.0 legacy syntax, and aligns the specification and compiler on buffer, runtime-length, cast, `defer`, and C FFI semantics.
+This release adds `use` declarations, contextual `.Variant` enum selectors, `match` expressions, `if` payload binding tests, built-in `Error` and customizable `Result<V, E = string>`, implicit `Optional<T>` wrapping, and the prefix `try` operator. It also removes all pre-v0.6.0 legacy syntax and aligns the specification and compiler on buffer, runtime-length, cast, `defer`, and C FFI semantics.
+
+### Namespaces, enums, and error handling
+- **`use` declarations:** bring selected declarations from imported packages (`use math.{Sin, Cos as cosine};`, `use math.*;`) or variants from enums (`use Color.{Red, Blue};`, `use Signal.*;`) into file or block scope without re-exporting or adding dependencies. `use` is contextual and remains valid as an ordinary identifier elsewhere.
+- **Contextual enum variants (`.Variant`):** omit the enum qualifier whenever the enum type is known statically from context—assignments, returns, parameters, `match`/`switch` subjects, `==`/`!=` siblings, ternaries, and map keys—and use bare variant selectors in `switch` cases (`case .Circle:`) to match by tag without evaluating fixed payloads.
+- **`match` expressions and pattern upgrades:** `match` now works as a value-producing expression with comma-separated arms and compile-time exhaustiveness checking (alongside `match` statements), supports `|` pattern alternatives sharing identical bindings, and accepts `_` as the default arm.
+- **Binding enum payloads in `if`:** `if (event == .Move(dx, dy))` and `if (event == .Click{cx = x, y} && y > 0)` bind payload values directly into subsequent `&&` terms and the `if` body (parenthesize the constructor `if (event == (.Key(k)))` or use bare `true`/`false` for value comparisons).
+- **Built-in `Error`, customizable `Result`, implicit `Optional` wrapping, and `try`:**
+  - Built-in `interface Error { String() string; }` (implemented by `string`) and `enum Result<V, E Error = string>` allow custom error types and `Result<V, Error>` boxing while keeping `Result<V>` identical to `Result<V, string>`.
+  - Single-layer implicit wrapping converts `T` to `Optional<T>.value(x)` where an `Optional<T>` is expected (never double-wrapping `Optional<Optional<T>>`).
+  - Prefix `try` unwraps `Result<V, E>` and `Optional<T>` with early return on failure, statically safe error conversion, and full `defer`/control-flow safety.
+  - Default type arguments on generic types and methods (such as `Result<V, E Error = string>`).
 
 ### Breaking changes
 - **Removed pre-v0.6.0 legacy syntax:** contextual `pack struct`/`pack union`, field-level `pack`/`align(n)`, `export extern` and `export extern func`, `extern thread_local`, trailing `asm("...")` labels on `extern`, bare `target ... { ... }` blocks, `_native.oc`/`_wasm.oc` filename-suffix target filtering, and unattributed `func TestXxx(t *testing.T)` test discovery have been removed. Use `@pack`, `@align(n)`, `@export`, `@thread_local`, `@symbol("...")`, `@target(...)`, and `@test` instead.
@@ -8,16 +19,16 @@ This release completes the transition to Ocean's `@` attribute syntax by removin
   - Defined types over fixed buffers (`type MyBuf buffer<T, N>;`) are now ordinary value-copy types rather than borrowing caller storage, and are rejected as `extern`/`extern func` parameters or results, C variadic arguments, and `@abi("transparent")` fields.
   - Pointer and buffer casts between `string` (`*string`, `*const string`, `buffer<string>`, etc.) and any other non-`void` type (mutable or `const`) are rejected in both directions.
   - Fixed-array casts (`[M]T -> [N]U`) and cross-element buffer-to-array casts require both element types to be plain data with no inaccessible `@private` fields.
-  - `zero(T)` is rejected for runtime-dimension arrays (`[n]T`, `[2][n]int`) and runtime-sized buffers (`buffer<T, n>`).
+  - `zero(T)` is rejected for runtime-dimension arrays (`[n]T`, `[2][n]int`) and runtime-sized buffers (`buffer<T, n>`), and runtime lengths are rejected in inferred enum payloads and union/constraint types.
 
 ### Buffers, runtime lengths, and casts
 - **Fixed-buffer borrowing vs. value copies:** addressable mutable `buffer<T, N>` arguments borrow caller storage, while non-addressable rvalues (including packed fields of temporary records) and map entries copy into an aligned call-scoped temporary; addressable read-only (`const`, `*const`, value-parameter, enum-payload) fixed buffers and unaddressable packed fields of addressable records are rejected.
-- **Runtime-sized buffers and arrays:** `buffer<T, n>` elements are zero-initialized, `n == 0` is permitted at runtime (negative lengths trap), bodyless `buffer<T, n>` always produces a runtime-sized view, and nested runtime-sized array conversions evaluate each runtime dimension once.
+- **Runtime-sized buffers and arrays:** `buffer<T, n>` elements are zero-initialized, `n == 0` is permitted at runtime (negative lengths trap), bodyless `buffer<T, n>` always produces a runtime-sized view, nested runtime-sized array conversions evaluate each runtime dimension once, and `range` over runtime-sized buffers iterates live over the backing storage (while fixed-size buffers, arrays, strings, and maps snapshot).
 - **Aliasing vs. identity buffer casts:** `p -> buffer<T, N>` forms an aliasing fixed-buffer view when the source's underlying type differs from `buffer<T, N>` and a non-aliasing copy when the underlying types match; `p -> buffer<T, n>` produces an aliasing runtime-sized view.
 - **`.data` copy assignment:** `arr.data = src` performs an overlap-safe deep copy for owned elements and traps if a sized buffer source is shorter than `len(arr)` or if `src` is `0x0` with `len(arr) > 0`.
-- **Stack-escape warnings:** assigning a stack-allocated buffer view to an outer-scope local or a package-level global now emits a compiler warning alongside direct returns.
+- **Stack-escape warnings:** assigning a stack-allocated buffer view (including through comma expressions) to an outer-scope local or a package-level global now emits a compiler warning alongside direct returns.
 
 ### Defer and C FFI
-- **Deferred call stability and safety:** `defer` checks for null callees before evaluating arguments, and borrows a fixed-buffer (`buffer<T, N>`) argument only from statically stable storage (variables, pointer dereferences, pointer-origin cast views), copying unstable locations (dynamic/runtime/length-erased array elements, map entries, temporaries) into an aligned temporary at defer registration.
+- **Deferred call stability and safety:** `defer` checks for null callees before evaluating arguments, and borrows a fixed-buffer (`buffer<T, N>`) argument only from statically stable storage (variables, pointer dereferences, pointer-origin cast views), copying unstable locations (dynamic/runtime/length-erased array elements, comma expressions, map entries, temporaries) into an aligned temporary at defer registration.
 - **C variadics and function pointers:** fixed buffers passed directly as C variadic arguments follow the same borrowing, temporary-copy, and read-only/packed rules as sized-buffer parameters (while boxed `any`, union, and array-spread buffers always pass a call-scoped copy); `&extern.f` decays sized `buffer<T, N>` parameters of `extern` declarations to `buffer<T>`.
 - **Indexed-read snapshotting:** fixed-buffer and array reads preserve snapshotted values safely when later subexpressions mutate the underlying storage.
