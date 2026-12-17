@@ -10,7 +10,7 @@
 
 export type Token = { value: string; kind: string };
 
-const keywords = new Set(['package', 'import', 'func', 'return', 'struct', 'union', 'enum', 'interface', 'type', 'const', 'if', 'else', 'for', 'range', 'switch', 'case', 'default', 'match', 'break', 'continue', 'fallthrough', 'goto', 'panic', 'defer', 'extern', 'asm', 'mixed', 'as', 'forward']);
+const keywords = new Set(['package', 'import', 'func', 'return', 'struct', 'union', 'enum', 'interface', 'type', 'const', 'if', 'else', 'for', 'range', 'switch', 'case', 'default', 'match', 'try', 'break', 'continue', 'fallthrough', 'goto', 'panic', 'defer', 'extern', 'asm', 'mixed', 'as', 'forward']);
 const constants = new Set(['true', 'false', 'null']);
 const builtinTypes = new Set(['int', 'i64', 'i32', 'i16', 'i8', 'uint', 'u64', 'u32', 'u16', 'u8', 'float', 'f64', 'f32', 'f16', 'bf16', 'f80', 'f128', 'complex', 'complex64', 'complex128', 'bool', 'string', 'any', 'void', 'buffer', 'array', 'map', 'varint', 'varuint']);
 const builtinFunctions = new Set(['len', 'make', 'new', 'free', 'delete', 'zero', 'sizeof', 'recover', 'real', 'imag']);
@@ -390,7 +390,7 @@ function highlightOcean(source: string): Token[] {
   if (l.kind !== 'word') continue;
 
   if (constants.has(v)) { kinds[idx] = 'constant'; continue; }
-  if (keywords.has(v)) { kinds[idx] = 'keyword'; continue; }
+  if (keywords.has(v) || (v === 'use' && statementStart(k) && at(k + 1)?.kind === 'word')) { kinds[idx] = 'keyword'; continue; }
   if (prev === 'asm' || (prev === '/' && val(k - 2) && val(k - 3) === 'asm')) { kinds[idx] = 'namespace'; continue; }
   if (typeDecl.has(k)) { kinds[idx] = isTypeParam(v) && !userTypes.has(v) ? 'typeparam' : 'class-decl'; continue; }
   if (funcDecl.has(k)) { kinds[idx] = 'function-decl'; continue; }
@@ -403,6 +403,10 @@ function highlightOcean(source: string): Token[] {
 
   const callsNext = next === '(' || (next === '<' && isGenericOpen(k + 1) && val(matching(k + 1) + 1) === '(');
   if (prev === '.') {
+   // Leading-dot contextual enum variant selector (e.g. `.Red`, `.value(x)`).
+   const beforeDot = at(k - 2);
+   const isLeadingDot = !beforeDot || (beforeDot.kind !== 'word' && beforeDot.value !== ')' && beforeDot.value !== ']' && beforeDot.value !== '>');
+   if (isLeadingDot) { kinds[idx] = 'enum-member'; continue; }
    // Member access: work out what is on the left of the dot.
    let left = k - 2;
    if (val(left) === '>') { const open = matchingBack(left); if (open > 0) left = open - 1; }
