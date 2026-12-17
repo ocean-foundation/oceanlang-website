@@ -1,0 +1,23 @@
+=== v0.7.0
+This release completes the transition to Ocean's `@` attribute syntax by removing all pre-v0.6.0 legacy syntax, and aligns the specification and compiler on buffer, runtime-length, cast, `defer`, and C FFI semantics.
+
+### Breaking changes
+- **Removed pre-v0.6.0 legacy syntax:** contextual `pack struct`/`pack union`, field-level `pack`/`align(n)`, `export extern` and `export extern func`, `extern thread_local`, trailing `asm("...")` labels on `extern`, bare `target ... { ... }` blocks, `_native.oc`/`_wasm.oc` filename-suffix target filtering, and unattributed `func TestXxx(t *testing.T)` test discovery have been removed. Use `@pack`, `@align(n)`, `@export`, `@thread_local`, `@symbol("...")`, `@target(...)`, and `@test` instead.
+- **Removed `v0.6.0` migration:** `ocean migrate v0.6.0` has been removed alongside the deprecated syntax (`ocean migrate` remains available for future breaking-change migrations). Projects upgrading from v0.5.0 or earlier can run `ocean migrate v0.6.0 ./...` with an Ocean v0.6.x compiler before updating to v0.7.0.
+- **Stricter buffer, cast, and C FFI checks:**
+  - Defined types over fixed buffers (`type MyBuf buffer<T, N>;`) are now ordinary value-copy types rather than borrowing caller storage, and are rejected as `extern`/`extern func` parameters or results, C variadic arguments, and `@abi("transparent")` fields.
+  - Pointer and buffer casts between `string` (`*string`, `*const string`, `buffer<string>`, etc.) and any other non-`void` type (mutable or `const`) are rejected in both directions.
+  - Fixed-array casts (`[M]T -> [N]U`) and cross-element buffer-to-array casts require both element types to be plain data with no inaccessible `@private` fields.
+  - `zero(T)` is rejected for runtime-dimension arrays (`[n]T`, `[2][n]int`) and runtime-sized buffers (`buffer<T, n>`).
+
+### Buffers, runtime lengths, and casts
+- **Fixed-buffer borrowing vs. value copies:** addressable mutable `buffer<T, N>` arguments borrow caller storage, while non-addressable rvalues and map entries copy into an aligned call-scoped temporary; addressable read-only (`const`, `*const`, value-parameter, enum-payload) and unaddressable packed fields are rejected.
+- **Runtime-sized buffers and arrays:** `buffer<T, n>` elements are zero-initialized, `n == 0` is permitted at runtime (negative lengths trap), bodyless `buffer<T, n>` always produces a runtime-sized view, and nested runtime-sized array conversions evaluate each runtime dimension once.
+- **Aliasing vs. identity buffer casts:** `p -> buffer<T, N>` forms an aliasing fixed-buffer view when the source's underlying type differs from `buffer<T, N>` and a non-aliasing copy when the underlying types match; `p -> buffer<T, n>` produces an aliasing runtime-sized view.
+- **`.data` copy assignment:** `arr.data = src` performs an overlap-safe deep copy for owned elements and traps if a sized buffer source is shorter than `len(arr)` or if `src` is `0x0` with `len(arr) > 0`.
+- **Stack-escape warnings:** assigning a stack-allocated buffer view to an outer-scope local or a package-level global now emits a compiler warning alongside direct returns.
+
+### Defer and C FFI
+- **Deferred call stability and safety:** `defer` checks for null callees before evaluating arguments, and borrows a fixed-buffer (`buffer<T, N>`) argument only from statically stable storage (variables, pointer dereferences, pointer-origin cast views), copying unstable locations (dynamic/runtime/length-erased array elements, map entries, temporaries) into an aligned temporary at defer registration.
+- **C variadics and function pointers:** fixed buffers passed directly as C variadic arguments follow the same borrowing, temporary-copy, and read-only/packed rules as sized-buffer parameters (while boxed `any`, union, and array-spread buffers always pass a call-scoped copy); `&extern.f` decays sized `buffer<T, N>` parameters of `extern` declarations to `buffer<T>`.
+- **Indexed-read snapshotting:** fixed-buffer and array reads preserve snapshotted values safely when later subexpressions mutate the underlying storage.
