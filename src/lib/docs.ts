@@ -394,7 +394,7 @@ export const docs: Doc[] = [
         "text": "An explicit conversion is written `value -> Type`. Casting a float to an integer truncates toward zero and saturates on `NaN` (yielding `0`), infinities, and out-of-range values to the destination type's minimum or maximum. Casting a number to `bool` tests whether it is nonzero. When the target type is more than a single name, such as a pointer type or a type from another package, put it in parentheses: `raw -> (*int)`, `value -> (pkg.ID)`.",
         "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    wide: i32 = 300;\n    narrow := wide -> i8;          // 300 does not fit in i8: the value wraps\n    ratio := 3.75;\n    whole := ratio -> int;          // 3\n    nonzero := whole -> bool;       // true\n    io.Println(wide, narrow, whole, nonzero);\n}",
         "note": "",
-        "after": "A cast always does what you ask, even when information is lost. Here `300` doesn't fit in an 8-bit integer, so the result keeps only the low 8 bits.\n\nFixed-size arrays can be cast to another fixed-size array only when both element types are unowned and the total payload byte sizes match. Pointers to `string` cannot be cast to or from pointers or buffers to mutable values. To unbox an `any` or interface value to a concrete type, use a type assertion (`x.(T)`) or a type switch (`x.(type)`) rather than `->`."
+        "after": "A cast always does what you ask, even when information is lost. Here `300` doesn't fit in an 8-bit integer, so the result keeps only the low 8 bits.\n\nFixed-size arrays can be cast to another fixed-size array (`[M]T -> [N]U`) only when both element types are plain data (no owned types, interfaces, enums, or inaccessible `@private` fields) and the total payload byte sizes match. Pointers or buffers whose pointee or element underlying type is `string` (`*string`, `*const string`, `buffer<string>`, `buffer<string, N>`, etc.) cannot be cast to or from any pointer or buffer of a different non-`void` type (mutable or `const`) in either direction. Casting to a sized buffer (`p -> buffer<T, N>`) produces an aliasing view when the source has a different underlying type and a non-aliasing value copy when the underlying types match; casting a typed buffer to an array (`p -> [N]T` or `p -> [n]T`) copies the elements into a new array. To unbox an `any` or interface value to a concrete type, use a type assertion (`x.(T)`) or a type switch (`x.(type)`) rather than `->`."
       },
       {
         "id": "defaults",
@@ -402,7 +402,7 @@ export const docs: Doc[] = [
         "text": "Every type has a default value, which is what an uninitialized variable holds. `zero(Type)` produces that value explicitly. Its argument is a type, not a variable. This is especially useful in generic code, where you may not know the concrete type in advance.",
         "code": "",
         "note": "",
-        "after": "Raw pointers (`*T`, `*void`) and unsized buffers (`buffer<T>`) are non-nullable: their default value is address zero (`0x0`), which matches C's `NULL`, and `null` cannot be assigned to or compared with them. Use `Optional<*T>` when a pointer may be absent. The memory page covers this in detail.",
+        "after": "Raw pointers (`*T`, `*void`) and unsized buffers (`buffer<T>`) are non-nullable: their default value is address zero (`0x0`), which matches C's `NULL`, and `null` cannot be assigned to or compared with them. Use `Optional<*T>` when a pointer may be absent. `zero(T)` is rejected for `void`, literal `any`, bare `buffer`, literal `array<T>`, bare generic families, arrays with runtime dimensions (`[n]T`, `[2][n]int`), and runtime-sized buffers (`buffer<T, n>`). The memory page covers pointers and buffers in detail.",
         "table": {
           "headers": [
             "Type",
@@ -458,7 +458,7 @@ export const docs: Doc[] = [
       {
         "id": "sizeof",
         "title": "sizeof",
-        "text": "`sizeof(Type)` gives the number of bytes a type occupies, including any padding. `sizeof(value)` works out the size from the expression's type without evaluating the expression, so `sizeof(next())` never calls `next`. For example, `sizeof(int)` is `8` and `sizeof(bool)` is `1`.\n\n`sizeof` of a type with a fixed layout is a constant, so it can size an array or buffer anywhere a constant length is needed, as in `raw: buffer<u8, sizeof(Header)>;`. The collections page lists the other constant lengths.",
+        "text": "`sizeof(Type)` gives the number of bytes a type occupies, including any padding. `sizeof(value)` works out the size from the expression's type without evaluating the expression, so `sizeof(next())` never calls `next`. For example, `sizeof(int)` is `8` and `sizeof(bool)` is `1`.\n\n`sizeof` of a type with a fixed layout is a constant, so it can size an array or buffer anywhere a constant length is needed, as in `raw: buffer<u8, sizeof(Header)>;`. Runtime-sized arrays (`[n]T`) and runtime-sized buffers (`buffer<T, n>`) have pointer-sized reference storage (`sizeof(*void)`), and `sizeof` does not evaluate `n`. The collections page lists the other constant lengths.",
         "code": "",
         "note": ""
       }
@@ -664,7 +664,7 @@ export const docs: Doc[] = [
         "text": "`defer` schedules a function call to run when the surrounding function returns, however it returns. The call's arguments are evaluated immediately, when the `defer` statement runs; only the call itself is postponed. Deferred calls run in reverse order, so the most recently deferred runs first. This makes `defer` the natural place for cleanup that must not be forgotten, such as closing a file or unlocking a mutex.",
         "code": "package main;\n\nimport \"io\";\n\nfunc main() {\n    defer io.Println(\"first\");\n    defer io.Println(\"second\");\n    io.Println(\"working\");\n}",
         "note": "",
-        "after": "The return value is computed before deferred calls run. Deferred calls also run while a panic is unwinding the stack, which is how `recover` works; see the errors page."
+        "after": "The return value is computed before deferred calls run. Deferred calls also run while a panic is unwinding the stack, which is how `recover` works; see the errors page. When a deferred call passes a fixed buffer (`buffer<T, N>`) to a sized-buffer parameter or directly as a C variadic argument, it borrows the caller's storage only when the expression is statically stable (such as a variable, pointer dereference, or pointer-origin cast view); unstable locations (elements of dynamic, runtime-sized, or length-erased arrays, map entries, or temporaries) are copied at defer registration."
       }
     ]
   },
@@ -990,7 +990,7 @@ export const docs: Doc[] = [
       {
         "id": "data",
         "title": "The size and data fields",
-        "text": "Every array has two low-level fields. `.size` is the number of bytes its elements occupy, so `len(items)` equals `items.size / sizeof(element type)`. `.data` is a raw pointer to the first element, used when passing an array's contents to C code. Indexing through `.data` is not bounds-checked. The memory and C interop pages explain when to use them.",
+        "text": "Every array has two low-level fields. `.size` is the number of bytes its elements occupy, so `len(items)` equals `items.size / sizeof(element type)`. `.data` is a raw pointer to the first element, used when passing an array's contents to C code. Indexing through `.data` is not bounds-checked. Assigning `items.data = src` copies elements into the existing payload storage without changing `len(items)` (overlap-safe deep copy for owned elements); `src` may be an untyped `{…}` or typed array/buffer literal (zero-padded if shorter) or a buffer assignable to `buffer<const T>` (trapping if a sized buffer is shorter than `len(items)` or if `src` is `0x0` with `len(items) > 0`). The memory and C interop pages explain when to use them.",
         "code": "",
         "note": ""
       },
@@ -1468,7 +1468,7 @@ export const docs: Doc[] = [
         "text": "Most code never needs anything below arrays, but for low-level work and C interop Ocean has raw buffers. A buffer is contiguous storage with no bounds checks and no length header.",
         "code": "package main;\n\nimport \"io\";\n\nfunc fill(data buffer<int>, count int) {\n    for (i := 0; i < count; i++) {\n        data[i] = i;\n    }\n}\n\nfunc main() {\n    values := []int{0, 0, 0, 0};\n    fill(values.data, len(values));\n    io.Println(values[3]);\n}",
         "note": "",
-        "after": "Indexing a buffer is never checked, so going out of range corrupts memory instead of stopping the program. A buffer's length is not passed along with it: a function that receives a buffer needs a separate count. Every array has a `.data` field that gives a raw buffer view of its elements.\n\nPassing a sized buffer to a parameter, whether that parameter is `buffer<T>` or `buffer<T, 4>`, does not copy it. The function works on the caller's storage, so its element writes are visible to the caller, and the caller still owns the buffer. A `range` loop works over sized buffers, both `buffer<T, 4>` and runtime-sized `buffer<T, n>`, but not over unsized `buffer<T>`.\n\nRuntime `buffer<T, n>` allocations and `buffer<T>{…}` literals are block-scoped stack views that live until the end of the enclosing block (repeated evaluations inside a loop do not invalidate earlier live views in the same block). Directly returning a stack-allocated buffer (`return buf;`) emits a compiler warning.",
+        "after": "Indexing a buffer is never checked, so going out of range corrupts memory instead of stopping the program. A buffer's length is not passed along with it: a function that receives a buffer needs a separate count. Every array has a `.data` field that gives a raw buffer view of its elements.\n\nPassing an addressable mutable sized buffer (`buffer<T, N>`) to a `buffer<T>` or `buffer<T, N>` parameter does not copy it. The function works on the caller's storage, so its element writes are visible to the caller, and the caller still owns the buffer (non-addressable rvalues and map entries copy into an aligned call-scoped temporary, while addressable read-only and unaddressable packed fields are rejected). A defined type over a fixed buffer (`type MyBuf buffer<T, N>;`) is an ordinary value type that passes by copy instead of borrowing. A `range` loop works over sized buffers, both `buffer<T, 4>` and runtime-sized `buffer<T, n>`, but not over unsized `buffer<T>`.\n\nRuntime `buffer<T, n>` allocations (`x: buffer<T, n>;`, or bodyless `buffer<T, n>` expressions) and `buffer<T>{…}` literals are block-scoped stack views whose elements are zero-initialized and live until the end of the enclosing block (or function exit when `defer` is present; repeated evaluations inside a loop do not invalidate earlier live views in the same block). A runtime length `n == 0` is permitted (unlike constant `buffer<T, 0>`), while a negative length traps. Runtime-sized buffers cannot have their address taken with `&` or be captured by closures; binding or reassigning one aliases its storage and adopts its length. Returning a stack-allocated buffer as an unsized view, or assigning it to an outer-scope local or global, emits a compiler warning.",
         "table": {
           "headers": [
             "Type",
@@ -1481,7 +1481,7 @@ export const docs: Doc[] = [
             ],
             [
               "`buffer<T, n>`",
-              "A runtime-sized, block-scoped buffer on the stack; its elements start uninitialized"
+              "A runtime-sized, block-scoped buffer on the stack; its elements are zero-initialized"
             ],
             [
               "`buffer<T>`",
@@ -1782,7 +1782,7 @@ export const docs: Doc[] = [
         "text": "End the parameter list with `...` to declare a variadic C function such as `printf`. Extra arguments are passed with their Ocean types, except that C's default promotions apply: booleans and integers narrower than 32 bits are widened to C `int`, and `f32` is passed as `double`. A `varint(n)` or `varuint(n)` is widened to 32 or 64 bits. Strings, pointers, buffers, and C-compatible structs may be passed too, and an Ocean `...any` parameter can be forwarded straight into a C variadic call.",
         "code": "package main;\n\nextern i32 printf(buffer<const i8> format, ...);\n\nfunc main() {\n    extern.printf(\"%d %.1f %s\\n\\0\".data, 7 -> i32, 2.5, \"ok\\0\".data);\n}",
         "note": "C's `stdio` keeps its own output buffer, separate from Ocean's `io` package. When a program prints with both `printf` and `io.Println`, the lines can appear out of order. Call `fflush(stdout)` from C, or print through one of them only.",
-        "after": "A variadic declaration needs at least one fixed parameter. Calls whose argument list is only known at run time (forwarding `...any`) go through libffi, which Ocean links automatically for programs that use them."
+        "after": "A variadic declaration needs at least one fixed parameter. Fixed buffers (`buffer<T, N>`) passed directly as C variadic arguments pass a `T *` pointer under the same borrowing, temporary-copy, and read-only/packed rules as sized-buffer parameters (boxed `any`, union, and array-spread buffers always pass a call-scoped copy); defined types over fixed buffers (`type MyBuf buffer<T, N>;`) are rejected. Calls whose argument list is only known at run time (forwarding `...any`) go through libffi, which Ocean links automatically for programs that use them."
       },
       {
         "id": "asm-labels",
@@ -2252,7 +2252,7 @@ export const docs: Doc[] = [
             ],
             [
               "unsized `buffer<T>` (received as a C pointer)",
-              "structs that are not C-compatible"
+              "sized `buffer<T, N>` (and defined types over them), or structs that are not C-compatible"
             ],
             [
               "`extern func` types and C-compatible structs and unions",
@@ -2731,7 +2731,7 @@ export const docs: Doc[] = [
             ],
             [
               "`ocean migrate <version> [locations…]`",
-              "Migrate source files in place for breaking language changes (such as `v0.6.0`)"
+              "Migrate source files in place for registered breaking language changes"
             ],
             [
               "`ocean clean --cache`",
@@ -2851,11 +2851,11 @@ export const docs: Doc[] = [
       {
         "id": "migrate",
         "title": "ocean migrate",
-        "text": "`ocean migrate <version> [locations…]` rewrites source files in place for breaking language changes introduced in `<version>`. In v0.6.0, Ocean unified its modifier, conditional-compilation, and test syntax under `@` attributes (`@pack`, `@align(n)`, `@export`, `@thread_local`, `@symbol(\"...\")`, `@target(...)`, and `@test`). The older pre-attribute forms still compile in v0.6.0 with deprecation warnings and will be removed in v0.7.0.\n\nRun `ocean migrate v0.6.0` on a package directory, a single `.oc` file, or `dir/...` for every package below `dir` (defaulting to the current directory):",
-        "code": "ocean migrate v0.6.0 ./...",
+        "text": "`ocean migrate <version> [locations…]` rewrites source files in place for breaking language changes introduced in `<version>` whenever migrations are registered for that version. Pass a package directory, a single `.oc` file, or `dir/...` for every package below `dir` (defaulting to the current directory):",
+        "code": "ocean migrate <version> ./...",
         "note": "",
         "lang": "Terminal",
-        "after": "It migrates `pack`, `align(n)`, `export extern`, `extern thread_local`, trailing `asm(\"...\")` labels, `target` blocks, `_native.oc`/`_wasm.oc` file suffixes (adding `@target(native)` or `@target(wasm)` to `package`), and `TestXxx` test functions (adding `@test`), leaving surrounding formatting and comments intact. Running it a second time makes no changes. Files previously generated by `ocean cgen` with first-field `align(n)` should be regenerated with `ocean cgen` so record-level `@align(n)` is emitted accurately.",
+        "after": "The `v0.6.0` migration for pre-attribute syntax (`pack`, `align(n)`, `export extern`, `extern thread_local`, trailing `asm(\"...\")`, bare `target` blocks, `_native.oc`/`_wasm.oc` suffixes, and unattributed `TestXxx` functions) was removed in v0.7.0 along with those legacy forms. Projects upgrading from v0.5.0 or earlier can run `ocean migrate v0.6.0 ./...` with an Ocean v0.6.x compiler first, or update directly to `@` attributes.",
         "links": [
           {
             "label": "Attributes",
@@ -3112,7 +3112,7 @@ export const docs: Doc[] = [
       {
         "id": "target-files",
         "title": "Platform-specific files",
-        "text": "Prefix a file's `package` declaration with `@target(selectors)`—such as `@target(native) package mypkg;` or `@target(wasm) package mypkg;`—to compile that file only for matching targets. Non-matching files are still checked for syntax and matching package name, then excluded before imports and declarations are resolved, so two platform-specific files can declare the same functions and types. Legacy `_native.oc` and `_wasm.oc` filename suffixes (and `_native_test.oc` / `_wasm_test.oc`) are deprecated in v0.6.0; run `ocean migrate v0.6.0` to add `@target(...)` to their `package` declarations. For differences within a single file, attach `@target(...)` to declarations, imports, or `{ … }` blocks.",
+        "text": "Prefix a file's `package` declaration with `@target(selectors)`—such as `@target(native) package mypkg;` or `@target(wasm) package mypkg;`—to compile that file only for matching targets. Non-matching files are still checked for syntax and matching package name, then excluded before imports and declarations are resolved, so two platform-specific files can declare the same functions and types. Legacy `_native.oc` and `_wasm.oc` filename suffixes (and `_native_test.oc` / `_wasm_test.oc`) were removed in v0.7.0. For differences within a single file, attach `@target(...)` to declarations, imports, or `{ … }` blocks.",
         "code": "",
         "note": "",
         "links": [
@@ -3133,10 +3133,10 @@ export const docs: Doc[] = [
       {
         "id": "writing",
         "title": "Writing a test",
-        "text": "Tests live in files whose names end in `_test.oc`, next to the code they test. Mark a top-level function with `@test` and give it one parameter of type `*testing.T` (and no return values). Use the `T` to report failures. Any function name works—it no longer has to start with `Test` (unattributed `func TestXxx(t *testing.T)` is deprecated in v0.6.0 and migrated by `ocean migrate v0.6.0`).",
+        "text": "Tests live in files whose names end in `_test.oc`, next to the code they test. Mark a top-level function with `@test` and give it one parameter of type `*testing.T` (and no return values). Use the `T` to report failures. Any function name except `init` and `main` works—it does not have to start with `Test`, and unattributed `func TestXxx(t *testing.T)` functions are no longer discovered as tests in v0.7.0.",
         "code": "// file: ocean.mod\nmodule example.com/arithmetic\n\nocean 0.1\n// file: arithmetic.oc\npackage arithmetic;\n\nfunc Add(a, b int) int {\n    return a + b;\n}\n// file: arithmetic_test.oc\npackage arithmetic;\n\nimport \"testing\";\n\n@test\nfunc TestAdd(t *testing.T) {\n    if (Add(2, 3) != 5) {\n        t.Errorf(\"Add(2, 3) = {}, want 5\", Add(2, 3));\n    }\n}",
         "note": "",
-        "after": "Run the tests with `ocean test` from the package directory. Test files are ignored by `ocean build` and `ocean run`, so test code never ends up in your program.\n\nTest files can define `extern func`s for code under test to call, but an `extern func` cannot be marked `@test` (and one shaped like a legacy test, `extern func TestX(t *testing.T)`, is also an error).\n\nA test file that declares the same package as the code can use its private names. A test file that declares `package arithmetic_test;` instead is an external test: it must import the package and can only use what it exports, which is a good way to test the public API. Both kinds can sit in the same directory."
+        "after": "Run the tests with `ocean test` from the package directory. Test files are ignored by `ocean build` and `ocean run`, so test code never ends up in your program.\n\nTest files can define `extern func`s for code under test to call, but an `extern func` cannot be marked `@test`.\n\nA test file that declares the same package as the code can use its private names. A test file that declares `package arithmetic_test;` instead is an external test: it must import the package and can only use what it exports, which is a good way to test the public API. Both kinds can sit in the same directory."
       },
       {
         "id": "t-methods",

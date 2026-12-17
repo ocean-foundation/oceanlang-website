@@ -530,15 +530,15 @@ Most code never needs anything below arrays, but for low-level work and C intero
 @table
 Type | Meaning
 `buffer<T, 4>` | Four elements of `T`, stored inline, with a length known at compile time
-`buffer<T, n>` | A runtime-sized, block-scoped buffer on the stack; its elements start uninitialized
+`buffer<T, n>` | A runtime-sized, block-scoped buffer on the stack; its elements are zero-initialized
 `buffer<T>` | A non-nullable raw pointer to elements of `T`, with no length and no ownership (`zero(buffer<T>)` is `0x0`; use `Optional<buffer<T>>` if nullable)
 `buffer<const T>` | The same, but the elements cannot be changed through it
 @after
 Indexing a buffer is never checked, so going out of range corrupts memory instead of stopping the program. A buffer's length is not passed along with it: a function that receives a buffer needs a separate count. Every array has a `.data` field that gives a raw buffer view of its elements.
 
-Passing a sized buffer to a parameter, whether that parameter is `buffer<T>` or `buffer<T, 4>`, does not copy it. The function works on the caller's storage, so its element writes are visible to the caller, and the caller still owns the buffer. A `range` loop works over sized buffers, both `buffer<T, 4>` and runtime-sized `buffer<T, n>`, but not over unsized `buffer<T>`.
+Passing an addressable mutable sized buffer (`buffer<T, N>`) to a `buffer<T>` or `buffer<T, N>` parameter does not copy it. The function works on the caller's storage, so its element writes are visible to the caller, and the caller still owns the buffer (non-addressable rvalues and map entries copy into an aligned call-scoped temporary, while addressable read-only and unaddressable packed fields are rejected). A defined type over a fixed buffer (`type MyBuf buffer<T, N>;`) is an ordinary value type that passes by copy instead of borrowing. A `range` loop works over sized buffers, both `buffer<T, 4>` and runtime-sized `buffer<T, n>`, but not over unsized `buffer<T>`.
 
-Runtime `buffer<T, n>` allocations and `buffer<T>{…}` literals are block-scoped stack views that live until the end of the enclosing block (repeated evaluations inside a loop do not invalidate earlier live views in the same block). Directly returning a stack-allocated buffer (`return buf;`) emits a compiler warning.
+Runtime `buffer<T, n>` allocations (`x: buffer<T, n>;`, or bodyless `buffer<T, n>` expressions) and `buffer<T>{…}` literals are block-scoped stack views whose elements are zero-initialized and live until the end of the enclosing block (or function exit when `defer` is present; repeated evaluations inside a loop do not invalidate earlier live views in the same block). A runtime length `n == 0` is permitted (unlike constant `buffer<T, 0>`), while a negative length traps. Runtime-sized buffers cannot have their address taken with `&` or be captured by closures; binding or reassigning one aliases its storage and adopts its length. Returning a stack-allocated buffer as an unsized view, or assigning it to an outer-scope local or global, emits a compiler warning.
 ```code
 // check: run
 // expect: 3

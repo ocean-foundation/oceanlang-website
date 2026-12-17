@@ -280,7 +280,7 @@ func main() {
 @after
 A cast always does what you ask, even when information is lost. Here `300` doesn't fit in an 8-bit integer, so the result keeps only the low 8 bits.
 
-Fixed-size arrays can be cast to another fixed-size array only when both element types are unowned and the total payload byte sizes match. Pointers to `string` cannot be cast to or from pointers or buffers to mutable values. To unbox an `any` or interface value to a concrete type, use a type assertion (`x.(T)`) or a type switch (`x.(type)`) rather than `->`.
+Fixed-size arrays can be cast to another fixed-size array (`[M]T -> [N]U`) only when both element types are plain data (no owned types, interfaces, enums, or inaccessible `@private` fields) and the total payload byte sizes match. Pointers or buffers whose pointee or element underlying type is `string` (`*string`, `*const string`, `buffer<string>`, `buffer<string, N>`, etc.) cannot be cast to or from any pointer or buffer of a different non-`void` type (mutable or `const`) in either direction. Casting to a sized buffer (`p -> buffer<T, N>`) produces an aliasing view when the source has a different underlying type and a non-aliasing value copy when the underlying types match; casting a typed buffer to an array (`p -> [N]T` or `p -> [n]T`) copies the elements into a new array. To unbox an `any` or interface value to a concrete type, use a type assertion (`x.(T)`) or a type switch (`x.(type)`) rather than `->`.
 
 --- defaults | Default values and zero(T)
 Every type has a default value, which is what an uninitialized variable holds. `zero(Type)` produces that value explicitly. Its argument is a type, not a variable. This is especially useful in generic code, where you may not know the concrete type in advance.
@@ -294,7 +294,7 @@ Structs | Every field set to its own default
 Interfaces, `any`, `Optional<T>` | `null`
 Pointers, unsized buffers | Address zero (`0x0`)
 @after
-Raw pointers (`*T`, `*void`) and unsized buffers (`buffer<T>`) are non-nullable: their default value is address zero (`0x0`), which matches C's `NULL`, and `null` cannot be assigned to or compared with them. Use `Optional<*T>` when a pointer may be absent. The memory page covers this in detail.
+Raw pointers (`*T`, `*void`) and unsized buffers (`buffer<T>`) are non-nullable: their default value is address zero (`0x0`), which matches C's `NULL`, and `null` cannot be assigned to or compared with them. Use `Optional<*T>` when a pointer may be absent. `zero(T)` is rejected for `void`, literal `any`, bare `buffer`, literal `array<T>`, bare generic families, arrays with runtime dimensions (`[n]T`, `[2][n]int`), and runtime-sized buffers (`buffer<T, n>`). The memory page covers pointers and buffers in detail.
 
 --- globals | Global variables
 A variable declared outside any function is a global. It is visible in every file of its package, and exported to other packages if its name is capitalized. Globals are set up before `main` runs: first every global receives its default value, then their initializers run. Packages you import are initialized before your package. Within a package, files are processed in filename order and globals in the order they are declared.
@@ -328,7 +328,7 @@ Reading a const global gives an ordinary value, so `count` above is a mutable `i
 --- sizeof | sizeof
 `sizeof(Type)` gives the number of bytes a type occupies, including any padding. `sizeof(value)` works out the size from the expression's type without evaluating the expression, so `sizeof(next())` never calls `next`. For example, `sizeof(int)` is `8` and `sizeof(bool)` is `1`.
 
-`sizeof` of a type with a fixed layout is a constant, so it can size an array or buffer anywhere a constant length is needed, as in `raw: buffer<u8, sizeof(Header)>;`. The collections page lists the other constant lengths.
+`sizeof` of a type with a fixed layout is a constant, so it can size an array or buffer anywhere a constant length is needed, as in `raw: buffer<u8, sizeof(Header)>;`. Runtime-sized arrays (`[n]T`) and runtime-sized buffers (`buffer<T, n>`) have pointer-sized reference storage (`sizeof(*void)`), and `sizeof` does not evaluate `n`. The collections page lists the other constant lengths.
 
 === language/operators
 group: Language guide
@@ -901,4 +901,4 @@ func main() {
 }
 ```
 @after
-The return value is computed before deferred calls run. Deferred calls also run while a panic is unwinding the stack, which is how `recover` works; see the errors page.
+The return value is computed before deferred calls run. Deferred calls also run while a panic is unwinding the stack, which is how `recover` works; see the errors page. When a deferred call passes a fixed buffer (`buffer<T, N>`) to a sized-buffer parameter or directly as a C variadic argument, it borrows the caller's storage only when the expression is statically stable (such as a variable, pointer dereference, or pointer-origin cast view); unstable locations (elements of dynamic, runtime-sized, or length-erased arrays, map entries, or temporaries) are copied at defer registration.

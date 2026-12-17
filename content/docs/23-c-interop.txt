@@ -93,7 +93,7 @@ func main() {
 }
 ```
 @after
-A variadic declaration needs at least one fixed parameter. Calls whose argument list is only known at run time (forwarding `...any`) go through libffi, which Ocean links automatically for programs that use them.
+A variadic declaration needs at least one fixed parameter. Fixed buffers (`buffer<T, N>`) passed directly as C variadic arguments pass a `T *` pointer under the same borrowing, temporary-copy, and read-only/packed rules as sized-buffer parameters (boxed `any`, union, and array-spread buffers always pass a call-scoped copy); defined types over fixed buffers (`type MyBuf buffer<T, N>;`) are rejected. Calls whose argument list is only known at run time (forwarding `...any`) go through libffi, which Ocean links automatically for programs that use them.
 @note
 C's `stdio` keeps its own output buffer, separate from Ocean's `io` package. When a program prints with both `printf` and `io.Println`, the lines can appear out of order. Call `fflush(stdout)` from C, or print through one of them only.
 
@@ -522,7 +522,7 @@ Allowed | Not allowed
 `bool` and every float type C has | `string` (take a `buffer<i8>` instead)
 integers of 8, 16, 32, 64, or 128 bits | arrays, dynamic arrays, maps, enums
 pointers, including `*void` and `*const T` | interfaces and function values
-unsized `buffer<T>` (received as a C pointer) | structs that are not C-compatible
+unsized `buffer<T>` (received as a C pointer) | sized `buffer<T, N>` (and defined types over them), or structs that are not C-compatible
 `extern func` types and C-compatible structs and unions | more than one result
 
 --- names | Naming extern funcs
