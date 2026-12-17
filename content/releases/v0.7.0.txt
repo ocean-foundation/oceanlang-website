@@ -11,7 +11,7 @@ This release completes the transition to Ocean's `@` attribute syntax by removin
   - `zero(T)` is rejected for runtime-dimension arrays (`[n]T`, `[2][n]int`) and runtime-sized buffers (`buffer<T, n>`).
 
 ### Buffers, runtime lengths, and casts
-- **Fixed-buffer borrowing vs. value copies:** addressable mutable `buffer<T, N>` arguments borrow caller storage, while non-addressable rvalues and map entries copy into an aligned call-scoped temporary; addressable read-only (`const`, `*const`, value-parameter, enum-payload) and unaddressable packed fields are rejected.
+- **Fixed-buffer borrowing vs. value copies:** addressable mutable `buffer<T, N>` arguments borrow caller storage, while non-addressable rvalues (including packed fields of temporary records) and map entries copy into an aligned call-scoped temporary; addressable read-only (`const`, `*const`, value-parameter, enum-payload) fixed buffers and unaddressable packed fields of addressable records are rejected.
 - **Runtime-sized buffers and arrays:** `buffer<T, n>` elements are zero-initialized, `n == 0` is permitted at runtime (negative lengths trap), bodyless `buffer<T, n>` always produces a runtime-sized view, and nested runtime-sized array conversions evaluate each runtime dimension once.
 - **Aliasing vs. identity buffer casts:** `p -> buffer<T, N>` forms an aliasing fixed-buffer view when the source's underlying type differs from `buffer<T, N>` and a non-aliasing copy when the underlying types match; `p -> buffer<T, n>` produces an aliasing runtime-sized view.
 - **`.data` copy assignment:** `arr.data = src` performs an overlap-safe deep copy for owned elements and traps if a sized buffer source is shorter than `len(arr)` or if `src` is `0x0` with `len(arr) > 0`.
