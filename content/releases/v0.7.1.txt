@@ -1,0 +1,17 @@
+=== v0.7.1
+This release adds the `-clangflags` build and run option and delivers major compiler backend, runtime, and standard-library performance optimizations across all targets.
+
+### Compiler CLI
+- **`-clangflags "flags"`:** `ocean build` and `ocean run` now accept `-clangflags` (also `--clangflags`) to pass allowlisted optimization and code-generation flags directly to Clang—such as `-clangflags "-O3 -march=native"`, `-flto[=thin|full]`, `-ffp-contract=fast`, `-f[no-]vectorize`, `-f[no-]slp-vectorize`, `-f[no-]unroll-loops`, `-m<feature>`, and `-g[0-3]`. Flags are included in build cache keys, and `-flto` is stripped automatically on library object builds.
+
+### Compiler & runtime optimizations
+- **Typed LLVM GEPs:** dynamic indexing now lowers directly to typed `getelementptr inbounds` instructions instead of byte-scaled integer multiplies, unlocking LLVM ScalarEvolution contiguity proofs and auto-vectorization.
+- **Allocator aliasing & length metadata:** Ocean's heap allocators (`oc_alloc`, collection constructors/copies) and standard C `extern` allocators (`malloc`, `calloc`, `realloc`, `aligned_alloc`) are annotated with `noalias`/`allocsize`, collection lengths emit non-negative `@llvm.assume` hints, and proven-safe bounded `for` and `range` induction steps emit `nsw`.
+- **Inlinable `math` intrinsics:** `math.Sqrt`, `math.Abs`, and `math.Copysign` lower directly to `@llvm.sqrt.f64`, `@llvm.fabs.f64`, and `@llvm.copysign.f64`, eliminating inline-assembly call barriers across all native and WebAssembly targets.
+- **Runtime attributes, faster `map`, and cached runtime objects:** read-only runtime helpers (`oc_arr_len`, `oc_arr_data`, `oc_arr_cap`, `oc_map_len`, `oc_str_cmp`/`oc_str_eq`) carry `memory(...) nounwind willreturn` attributes so LLVM can hoist them out of loops; panic/bounds helpers are marked `cold noreturn`; `oc_map` fast-paths `string` and 64-bit integer keys with single-probe insertion; and compiled runtime objects are cached independently across builds.
+
+### Standard library
+- **Faster `sort`:** `sort.Ints`, `sort.Floats`, `sort.Strings`, and `sort.Unstable` now use in-place 3-way introsort (median-of-three pivot selection, Dutch National Flag partitioning for equal keys, insertion-sort cutoff at 24 elements, and heapsort depth fallback), and `sort.Slice` skips merging runs that are already ordered.
+
+### Releases & platform compatibility
+- **RISC-V RVA20 compatibility:** Linux RISC-V64 release builds now run on Ubuntu 24.04 targeting the RVA20 profile for broader compatibility across RISC-V hardware.

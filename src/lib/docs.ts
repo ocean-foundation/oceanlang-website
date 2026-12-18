@@ -2832,6 +2832,10 @@ export const docs: Doc[] = [
               "Link the C library `name`, searching `dir` for libraries (also `-l name`, `-L dir`; also accepted by `run`)"
             ],
             [
+              "`-clangflags \"flags\"`",
+              "Pass allowlisted optimization and code-generation flags to Clang (`-O0`–`-O3`/`-Os`/`-Oz`/`-Ofast`, `-march=`/`-mcpu=`/`-mtune=`/`-mfpu=`/`-mfloat-abi=`/`-m<feature>`, `-flto`/`-flto=thin`/`-flto=full`, `-ffp-contract=`, `-ffast-math`, `-f[no-]vectorize`, `-f[no-]slp-vectorize`, `-f[no-]unroll-loops`, `-f[no-]omit-frame-pointer`, `-f[no-]strict-aliasing`, `-f[no-]PIC`/`-f[no-]PIE`, `-g[0-3]`; also accepted by `run`)"
+            ],
+            [
               "`--header out.h`, `-h out.h`",
               "Also write a C header declaring the program's `extern func`s and the structs they pass"
             ]
