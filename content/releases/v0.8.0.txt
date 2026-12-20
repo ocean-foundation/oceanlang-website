@@ -1,0 +1,14 @@
+=== v0.8.0
+This release reworks enum unpacking with variant extraction calls (`e.V()`), conditional unpacking in `if` and `for`, generalized `try` on enum variants, and `try ... else` control-flow handling across `Optional`, `Result`, and enum variants.
+
+### Enum unpacking & variant extraction
+- **Variant extraction calls (`e.V()`):** call any enum variant directly on an enum value with zero arguments (with alias resolution and arbitrary `*T` / `*const T` auto-dereferencing). Unit variants return `bool` and never panic, single-field and fixed-payload variants return `T`, multi-field tuple variants return multi-value `(T1, ..., TN)`, and record variants return an immutable payload record. Calling a non-unit variant on a mismatched value raises a caller-attributed recoverable panic (`defer` + `recover()`, `forward panic`).
+- **Conditional unpacking in `if` and `for`:** unpack non-unit variants safely in `if (x := e.V() [; guard])` and `for (x := e.V() [; guard])` headers—including multi-value tuple payloads (`if (w, h := e.Resize(); h > 0)`) and built-in `Result<V, E>.error()`. Bindings are scoped to the optional guard and true branch / loop body (excluded from `else`, fresh per iteration in `for`).
+- **LSP enum completion:** the language server now suggests enum variants when completing on enum values (including through defined pointer types) and accurately filters declaration-end local visibility inside `try ... else` and conditional unpack headers.
+
+### Generalized `try` and `try ... else`
+- **`try e.V()`:** prefix `try` now accepts unparenthesized non-unit enum variant extraction calls (including `try r.error()` and multi-value tuple forwarding such as `f(try e.Pair())`), following `Optional` early-return rules on variant mismatch.
+- **`try ... else [(err)] Statement`:** handle `Optional`, `Result`, and `e.V()` failures in any function signature with a diverging `else` statement (`return`, `break`, `continue`, `goto`, `panic`, or a diverging block) attached to variable declarations, plain assignments, or standalone expression statements. Direct `Result<V, E>` operands also accept `else (err)` / `else (_)` to bind or discard the error value inside the `else` branch.
+
+### Deprecations
+- **Legacy enum extraction and `==` binding tests:** `e.(E.V)` / `e.(.V)` / `e.(E.V{...})` and `if (e == .V(...))` now emit compiler deprecation warnings and are scheduled for removal in `v0.9.0`. Use `e.V()` and `if (x := e.V())` instead.
