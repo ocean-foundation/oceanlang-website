@@ -926,12 +926,22 @@ func main() {
 @after
 When every arm of an exhaustive `match` statement returns, the compiler knows the function can't fall off the end.
 
---- testing-variants | Checking, binding, and extracting a single variant
-To test which variant a value holds without a full `match`, compare it with the bare variant: `shape == .Circle` is true for any circle (and never evaluates a fixed variant's payload). Comparing with a complete value, `shape == .Circle(1.0)`, also compares the data.
+--- testing-variants | Checking, unpacking, and extracting a single variant
+To test or extract a single variant without a full `match`, call the variant name directly on the enum value with zero arguments (`e.V()`).
 
-Inside an `if` condition, comparing with a payload pattern binds the payload directly: `if (event == .Move(dx, dy))` or `if (event == .Click{cx = x, y} && y > 0)`. The bound variables are scoped to subsequent `&&` terms and the `if` body, not the `else` branch. To compare against an existing variable instead of binding a new one, parenthesize the constructor: `if (event == (.Key(k)))`. Bare `true` and `false` in a payload also remain value comparisons (`if (o == .value(true))`).
+- **Unit variants** return `bool` and never panic (`event.Load()`).
+- **Single-field tuple and fixed-payload variants** return the payload value (`key := event.Key();`).
+- **Multi-field tuple variants** return multiple values (`dx, dy := move.Move();`).
+- **Record variants** return an immutable payload record (`c := click.Click();`, with `c.x` and `c.y`).
 
-To pull the data out directly when you already know the variant, use an extraction: `dx, dy := move.(.Move);` (or `move.(Event.Move)`). If the value holds a different variant, the program traps immediately.
+Pointer values auto-dereference through any number of `*T` / `*const T` layers. Calling a non-unit variant on a value holding a different variant raises a caller-attributed recoverable panic (interceptable with `defer` + `recover()`, and subject to `forward panic`). Bare `e.V` without `()` is a compile-time error; you can still compare tags with `shape == .Circle` (or values with `shape == .Circle(1.0)`).
+
+For fallible unpacking without panicking, place an unparenthesized non-unit extraction call in an `if` or `for` header—optionally followed by a `; guard` expression:
+
+- `if (dx, dy := move.Move())` binds `dx` and `dy` only when `move` holds `.Move`; the bindings are in scope for the optional `; guard` and the `if` body, and excluded from `else`.
+- `for (c := nextEvent().Click(); c.y > 0)` repeats while the variant matches and the guard holds, with fresh per-iteration bindings.
+
+Built-in `Result<V, E>.error()` participates in conditional unpacking (`if (err := res.error())`) as well as `try`. The older `e.(Variant)` / `e.(.Variant)` extraction syntax and `if (e == .Variant(...))` binding tests are deprecated and scheduled for removal in `v0.9.0`.
 ```code
 // check: run
 // expect: 7 8 1 9
@@ -947,11 +957,11 @@ enum Event {
 
 func main() {
     move := Event.Move(7, 8);
-    dx, dy := move.(.Move);
+    dx, dy := move.Move();
 
     click := Event.Click{x: 1, y: 9};
-    if (click == .Click{x, y} && y > 0) {
-        io.Println(dx, dy, x, y);
+    if (c := click.Click(); c.y > 0) {
+        io.Println(dx, dy, c.x, c.y);
     }
 }
 ```
@@ -984,7 +994,7 @@ An enum can take type parameters, written in angle brackets after its name. When
 
 Where an `Optional<T>` is expected (such as a return value, assignment, or parameter), a plain `T` value wraps automatically into `.value(x)`. Implicit wrapping applies to a single layer only—an `int` does not double-wrap into `Optional<Optional<int>>`.
 
-`hasValue()` reports whether a value is present, `unwrap()` returns it (panicking on `.none`), `try` propagates `.none` out of an enclosing function, and `if (o == .value(x))` or `match` handles both cases explicitly.
+`hasValue()` reports whether a value is present, `unwrap()` returns it (panicking on `.none`), `try` propagates `.none` (or runs a diverging `else` branch), and `if (x := o.value())`, `o.none()`, or `match` handles both cases explicitly.
 ```code
 // check: run
 // expect: found 3
@@ -1002,10 +1012,10 @@ func find(items []string, wanted string) Optional<int> {
 
 func main() {
     items := []string{"rope", "sail", "oar", "net"};
-    if (find(items, "net") == .value(index)) {
+    if (index := find(items, "net").value()) {
         io.Println("found ", index);
     }
-    if (find(items, "anchor") == .none) io.Println("missing");
+    if (find(items, "anchor").none()) io.Println("missing");
 }
 ```
 @after

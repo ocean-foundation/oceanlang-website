@@ -25,7 +25,7 @@ Method | On a value | On an error
 `unwrapOrElse` takes a plain value, not a function, and that value is always evaluated, even when the result is a success.
 
 --- handling | Handling a Result
-Use `unwrap()` when an error really is unexpected and stopping is the right response, as in a quick script. When you can do something sensible instead, check `hasError()`, use a fallback, bind with `if (res == .value(v))`, or `match` on the two variants.
+Use `unwrap()` when an error really is unexpected and stopping is the right response, as in a quick script. When you can do something sensible instead, check `hasError()`, use a fallback, unpack with `if (v := res.value())` / `if (err := res.error())`, or `match` on the two variants.
 ```code
 // check: run
 // expect: 42
@@ -46,11 +46,12 @@ func main() {
 }
 ```
 
---- try | Propagating errors and absence with try
-Prefix `try` unwraps a `Result<V, E>` or `Optional<T>` and returns early from the enclosing function on failure—without boilerplate `if (r.hasError())` checks.
+--- try | Propagating errors, absence, and enum variants with try
+Prefix `try` unwraps a `Result<V, E>`, an `Optional<T>`, or an unparenthesized non-unit enum variant extraction call (`try e.V()`, including `try r.error()`)—either returning early from the enclosing function on failure or transferring control through a diverging `else` statement.
 
-- On a `Result<V, E>`, `try r` yields `V` on `.value(v)` and returns `.error(e)` on failure. The enclosing function must return a single `Result<W, F>` where `E` converts safely to `F` (identical types, boxing a concrete error into `Error`, or statically widening an interface).
-- On an `Optional<T>`, `try o` yields `T` on `.value(v)` and returns `.none` if the function returns a single `Optional<U>`, or executes `return;` if the function has no results or all named results (preserving their current values).
+- On a `Result<V, E>`, `try r` yields `V` on `.value(v)` and returns `.error(e)` on failure. Without `else`, the enclosing function must return a single `Result<W, F>` where `E` converts safely to `F` (identical types, boxing a concrete error into `Error`, or statically widening an interface).
+- On an `Optional<T>` or an unparenthesized non-unit `e.V()`, `try` yields the payload (including multi-value tuple payloads `w, h := try e.Resize();`) and, without `else`, returns `.none` if the function returns a single `Optional<U>`, or executes `return;` if the function has no results or all named results (preserving their current values).
+- With `else`, `try expr else Statement` works in **any** function signature (for example inside `main()` or a loop): the `else` statement must diverge (`return`, `break`, `continue`, `goto`, `panic`, or a diverging block). On a direct `Result<V, E>`, you can bind the error with `else (err)` (or discard it with `else (_)`) in scope for the `else` branch. `try ... else` attaches to variable declarations, plain assignments, or standalone expression statements.
 
 Postfix operations bind tighter than `try`: `try f().g()` applies `try` to the result of `g()`, while `(try f()).g()` calls `g()` on the unwrapped payload.
 ```code
@@ -58,6 +59,7 @@ Postfix operations bind tighter than `try`: `try f().g()` applies `try` to the r
 // expect: 1.50
 // expect: error: cannot divide by zero
 // expect: -1 false
+// expect: fallback: invalid integer
 package main;
 
 import "io";
@@ -76,11 +78,20 @@ func firstPositive(o Optional<int>) (value int, found bool) {
     return v, true;
 }
 
+func parseOrLog(text string) int {
+    n := try io.ParseInt(text) else (err) {
+        io.Println("fallback: ", err);
+        return 0;
+    }
+    return n;
+}
+
 func main() {
     io.Println(ratio("3", "2").unwrap());
-    if (ratio("1", "0") == .error(msg)) io.Println("error: ", msg);
+    if (msg := ratio("1", "0").error()) io.Println("error: ", msg);
     v, ok := firstPositive(null);
     io.Println(v, " ", ok);
+    _ = parseOrLog("nope");
 }
 ```
 @after
