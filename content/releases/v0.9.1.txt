@@ -1,0 +1,13 @@
+=== v0.9.1
+This release adds non-breaking subprocess streaming, interactive pipe I/O, process lifecycle/group controls, concurrent real-pipe pipelines, and cross-platform pseudo-terminal (`os/pty`) support across the compiler runtime and standard library.
+
+### Subprocess streaming & lifecycle (`os/exec`)
+- **Live pipes & stdio redirection:** added `StdinPipe()`, `StdoutPipe()`, `StderrPipe()`, and `CombinedPipe()` returning `Result<os.File>` handles that compose directly with `os.PollFiles`, `io.NewScanner`, `io.Copy`/`io.ReadAll`, and `encoding/json`'s `NewDecoder`/`NewEncoder`, plus `SetStdinFile`, `SetStdout`, `SetStderr`, `NullStdin`, `NullStdout`, `NullStderr`, and `MergeStderr`.
+- **Structured capture & limits:** added `RunCaptured() Result<OutputResult>` (capturing `Stdout`, `Stderr`, `ExitCode`, and `Signal` separately, preserving output on nonzero exit), `Cmd.MaxOutputBytes`, and `Timeout`/`Cancel` support for `Output()`, `CombinedOutput()`, `RunCaptured()`, and `Pipeline()`.
+- **Environment & process groups:** added `Cmd.ClearEnv`, `SetEnv(key, value)`, `UnsetEnv(key)`, `Cmd.NewProcessGroup` (`setpgid` / `CREATE_NEW_PROCESS_GROUP` + Windows Job Object), and `Cmd.KillOnParentExit` (process-lifetime `pidfd` supervision on Linux and `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` on Windows).
+- **Graceful shutdown & tree cleanup:** added `Process.SendSignal(sig)`, `Terminate()`, `Stop(grace)`, `SignalGroup(sig)`, `KillTree()`, and `IsRunning()`.
+- **Concurrent real-pipe pipelines:** upgraded `exec.Pipeline` to wire real OS pipes and run all stages concurrently, and added `exec.StartPipeline(commands...) Result<PipelineProcess>` for live streaming pipelines.
+
+### Pseudo-terminals & supporting I/O (`os/pty`, `os`, `io`)
+- **`os/pty`:** new cross-platform PTY package (`pty.Start`, `pty.StartCommand`, POSIX `pty.Open`, and `PTY` with `Readchunk`, `Write`, `PollRead`, `Resize`, `Wait`, `WaitTimeout`, `Poll`, `Kill`, `Terminate`, `SendSignal`, and `Close`) backed by POSIX PTYs on Linux/macOS and ConPTY on Windows.
+- **`os` & `io` helpers:** added `os.Pipe() Result<PipePair>`, `os.PollFiles(files, timeout) Result<[]int>`, `os.Environ() []string`, `io.Reader`, `io.Writer`, `io.Copy`, `io.CopyN`, `io.ReadAll`, and `io.ReadAllLimited`.

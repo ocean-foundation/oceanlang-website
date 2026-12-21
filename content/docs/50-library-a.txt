@@ -493,12 +493,19 @@ func main() {
 }
 ```
 @after
-To stop a command from another thread, give it an `exec.Cancellation` through the `Cancel` field and call `cancel.Cancel()`. The command is killed and its `Run` or `Wait` returns `exec: command canceled`. Keep the cancellation in one place and pass its address; one cancellation can stop several commands, and canceling is permanent. `Output` and `CombinedOutput` don't support `Timeout` or `Cancel` yet: with either set, they return an error without starting the program.
+To stop a command from another thread, give it an `exec.Cancellation` through the `Cancel` field and call `cancel.Cancel()`. The command is killed and its `Run`, `Output`, `CombinedOutput`, `RunCaptured`, `Pipeline`, or `Wait` returns `exec: command canceled`. Keep the cancellation in one place and pass its address; one cancellation can stop several commands, and canceling is permanent.
 
 Once a command starts in the background, through `Start` or through `Run` with a `Timeout` or `Cancel`, its `Process` field holds the running process as an `Optional<exec.Process>`. It shares its state with the `Process` that `Start` returns. In the rare case that the program can't be killed when its time runs out, `Run` returns immediately with an error ending in `and the process could not be killed`. The program may still be running, so stop and release it through `command.Process`: call `Kill()`, then `Wait()`.
 
+--- streaming | Streaming pipes, signals, and PTYs
+For long-running or interactive subprocesses (such as LSP or ACP servers), attach live OS pipes with `StdinPipe()`, `StdoutPipe()`, `StderrPipe()`, or `CombinedPipe()`, or redirect streams with `SetStdinFile`, `SetStdout`, `SetStderr`, `NullStdin`, `NullStdout`, `NullStderr`, and `MergeStderr`. Each pipe returns an `os.File` that works directly with `os.PollFiles`, `io.NewScanner`, `io.Copy`/`io.ReadAll`, and `encoding/json`'s `NewDecoder`/`NewEncoder`.
+
+`RunCaptured() Result<OutputResult>` captures stdout and stderr separately (`OutputResult{Stdout, Stderr, ExitCode, Signal}`) and preserves both streams even on nonzero exit. Set `MaxOutputBytes` to bound captured output, `ClearEnv` for an empty environment (or `SetEnv`/`UnsetEnv` to modify the inherited `os.Environ()`), `NewProcessGroup` to isolate the child in its own process group, and `KillOnParentExit` for automatic child cleanup if the parent exits (Linux and Windows). `Process` also provides `IsRunning()`, `SendSignal(sig)`, `Terminate()`, `Stop(grace)`, `SignalGroup(sig)`, and `KillTree()`.
+
+For interactive programs that require a terminal, `os/pty` provides `pty.Start(&cmd, rows, cols)` and `pty.StartCommand(...)` (POSIX PTY on Linux/macOS, ConPTY on Windows) with `Readchunk`, `Write`, `PollRead`, `Resize(rows, cols)`, `Wait`, `Terminate`, `Kill`, and `Close()`.
+
 --- pipelines | Pipelines
-`exec.Pipeline(&first, &second, …)` runs commands one after another, giving each the previous command's output as its standard input, and returns the output of the last one, like `first | second` in a shell. Only the first command may have `SetStdin` input. If a command fails, the error names it, as in `exec: pipeline command 2: …`.
+`exec.Pipeline(&first, &second, …)` connects commands with real OS pipes and runs all stages concurrently, feeding each command's stdout to the next command's stdin and returning the last stage's output. Only the first command may configure stdin. For background streaming pipelines, use `exec.StartPipeline(&first, &second, …) Result<PipelineProcess>`. If a command fails, the error names it, as in `exec: pipeline command 2: …`.
 ```code
 // check: run
 // expect: APPLE
@@ -517,10 +524,10 @@ func main() {
 }
 ```
 @after
-The commands don't run at the same time: each one finishes before the next starts, and its output is held in memory in between. Every stage must therefore end on its own; a command that waits for more input than it is given never finishes.
+All pipeline stages run concurrently over real OS pipes and honor `Timeout`, `Cancel`, and `MaxOutputBytes`.
 
 --- limits | Limitations
-Captured output is collected in temporary files, so commands that produce a lot of output can't deadlock, but there is no size limit. A started process can't have its output captured, and `Pipeline` stages run in turn rather than through real pipes. `os/exec` works on Linux, macOS, and Windows, but not on WebAssembly.
+`os/exec` and `os/pty` work on Linux, macOS, and Windows, but not on WebAssembly. `KillOnParentExit` is supported on Linux and Windows (and returns an error on macOS).
 
 === library/encoding/json
 group: Standard library
