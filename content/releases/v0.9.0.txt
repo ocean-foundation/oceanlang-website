@@ -1,0 +1,13 @@
+=== v0.9.0
+This release removes the legacy enum syntax deprecated in `v0.8.0`, reserves `async` for future use, simplifies the parser, and adds a full Go-inspired HTTP/HTTPS server, TLS 1.2/1.3 & mTLS, cookies, redirects, routing, and static file serving to `net/http`.
+
+### Breaking language & compiler changes
+- **Removed deprecated `v0.8.0` enum syntax:** legacy trapping enum extraction (`e.(E.V)`, `e.(.V)`, `e.(E.V{...})`, `e.(Box<T>.V)`) and legacy `if (e == .V(...))` payload binding tests have been removed. Use variant extraction calls (`e.V()`), conditional unpacking (`if (v := e.V())` / `for (v := e.V())`), `try e.V() [else ...]`, or `match` instead.
+- **Reserved keyword `async`:** `async` is now a reserved keyword (`Kind.KwAsync`) for future language support and can no longer be used as an identifier or attribute name.
+- **Parser simplification:** tightened `NamedType` to `( identifier | 'any' ) [ '.' identifier ] [ TypeArgs ]`, simplified type assertions (`x.(T)`) to parse types directly, and factored shared helpers for `use` items and controlled statement bodies.
+
+### Standard library (`net/http`, `strings`, and modernization)
+- **HTTP/HTTPS server API (`net/http`):** added Go-style `Server`, `ServeMux` (with method/host prefixes and `{name}` / `{path...}` path wildcards), `Handler`, `HandlerFunc`, `ResponseWriter`, `Flusher` (chunked/SSE streaming), `ListenAndServe`, `ListenAndServeTLS`, `Close`, and graceful `Shutdown`, plus handle-confined `FileServer`, `ServeFile`, `ServeContent` (MIME, `ETag`, `Range`), `StripPrefix`, and `MaxBytesHandler`.
+- **TLS 1.2/1.3 & client features (`net/http`):** added shared `TLSConfig` (`CertFile`/`KeyFile`, in-memory `CertPEM`/`KeyPEM`, `ClientCAFile`/`ClientCAPEM`, `MinVersion`/`MaxVersion`, `ServerName`, `ClientAuth` mTLS, and `InsecureSkipVerify`), `Head`, `PostForm`, `RedirectPolicy`/`MaxRedirects`/`CheckRedirect`, `CookieJar`/`NewCookieJar()`/`Cookie`/`SameSite`, `ProxyURL`, bracketed IPv6 URLs, and URL/query/base64 helpers (`PercentEncode`/`PercentDecode`, `QueryParse`/`QueryEncode`, `Base64Encode`/`Base64Decode`).
+- **`strings` helpers:** added `strings.CutPrefix(text, prefix) Optional<string>` and `strings.CutSuffix(text, suffix) Optional<string>`.
+- **Stdlib modernization:** migrated the standard library off deprecated enum extractions and adopted `try`, `const`, `union`, and `@private` idioms across `io`, `os`, `math`, `mem`, `strings`, `sync`, `term`, `time`, and `encoding/json`.

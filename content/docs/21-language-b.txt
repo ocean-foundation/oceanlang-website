@@ -941,7 +941,7 @@ For fallible unpacking without panicking, place an unparenthesized non-unit extr
 - `if (dx, dy := move.Move())` binds `dx` and `dy` only when `move` holds `.Move`; the bindings are in scope for the optional `; guard` and the `if` body, and excluded from `else`.
 - `for (c := nextEvent().Click(); c.y > 0)` repeats while the variant matches and the guard holds, with fresh per-iteration bindings.
 
-Built-in `Result<V, E>.error()` participates in conditional unpacking (`if (err := res.error())`) as well as `try`. The older `e.(Variant)` / `e.(.Variant)` extraction syntax and `if (e == .Variant(...))` binding tests are deprecated and scheduled for removal in `v0.9.0`.
+Built-in `Result<V, E>.error()` participates in conditional unpacking (`if (err := res.error())`) as well as `try`.
 ```code
 // check: run
 // expect: 7 8 1 9

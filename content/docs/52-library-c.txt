@@ -29,7 +29,7 @@ func main() {
 @table
 Group | Functions
 Searching | `Contains`, `ContainsAny(text, chars)`, `ContainsByte`, `HasPrefix`, `HasSuffix`, `Index`, `LastIndex`, `IndexByte`, `LastIndexByte`, `IndexAny`, `Count`
-Splitting and joining | `Split(text, sep)`, `SplitN(text, sep, limit)`, `Fields` (split on whitespace), `Lines`, `Cut(text, sep)`, `Join(parts, sep)`
+Splitting and joining | `Split(text, sep)`, `SplitN(text, sep, limit)`, `Fields` (split on whitespace), `Lines`, `Cut(text, sep)`, `CutPrefix(text, prefix)`, `CutSuffix(text, suffix)`, `Join(parts, sep)`
 Trimming | `TrimSpace`, `Trim(text, cutset)`, `TrimLeft`, `TrimRight`, `TrimPrefix`, `TrimSuffix`
 Changing | `Replace(text, old, new, limit)`, `ReplaceAll`, `Repeat`, `ToLower`, `ToUpper`
 Comparing | `EqualFold` (ignoring ASCII case), `Compare` (returns -1, 0, or 1), `IsSpace(byte)`

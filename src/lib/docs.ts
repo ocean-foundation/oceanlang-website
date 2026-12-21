@@ -1197,7 +1197,7 @@ export const docs: Doc[] = [
       {
         "id": "testing-variants",
         "title": "Checking, unpacking, and extracting a single variant",
-        "text": "To test or extract a single variant without a full `match`, call the variant name directly on the enum value with zero arguments (`e.V()`).\n\n- **Unit variants** return `bool` and never panic (`event.Load()`). - **Single-field tuple and fixed-payload variants** return the payload value (`key := event.Key();`). - **Multi-field tuple variants** return multiple values (`dx, dy := move.Move();`). - **Record variants** return an immutable payload record (`c := click.Click();`, with `c.x` and `c.y`).\n\nPointer values auto-dereference through any number of `*T` / `*const T` layers. Calling a non-unit variant on a value holding a different variant raises a caller-attributed recoverable panic (interceptable with `defer` + `recover()`, and subject to `forward panic`). Bare `e.V` without `()` is a compile-time error; you can still compare tags with `shape == .Circle` (or values with `shape == .Circle(1.0)`).\n\nFor fallible unpacking without panicking, place an unparenthesized non-unit extraction call in an `if` or `for` header—optionally followed by a `; guard` expression:\n\n- `if (dx, dy := move.Move())` binds `dx` and `dy` only when `move` holds `.Move`; the bindings are in scope for the optional `; guard` and the `if` body, and excluded from `else`. - `for (c := nextEvent().Click(); c.y > 0)` repeats while the variant matches and the guard holds, with fresh per-iteration bindings.\n\nBuilt-in `Result<V, E>.error()` participates in conditional unpacking (`if (err := res.error())`) as well as `try`. The older `e.(Variant)` / `e.(.Variant)` extraction syntax and `if (e == .Variant(...))` binding tests are deprecated and scheduled for removal in `v0.9.0`.",
+        "text": "To test or extract a single variant without a full `match`, call the variant name directly on the enum value with zero arguments (`e.V()`).\n\n- **Unit variants** return `bool` and never panic (`event.Load()`). - **Single-field tuple and fixed-payload variants** return the payload value (`key := event.Key();`). - **Multi-field tuple variants** return multiple values (`dx, dy := move.Move();`). - **Record variants** return an immutable payload record (`c := click.Click();`, with `c.x` and `c.y`).\n\nPointer values auto-dereference through any number of `*T` / `*const T` layers. Calling a non-unit variant on a value holding a different variant raises a caller-attributed recoverable panic (interceptable with `defer` + `recover()`, and subject to `forward panic`). Bare `e.V` without `()` is a compile-time error; you can still compare tags with `shape == .Circle` (or values with `shape == .Circle(1.0)`).\n\nFor fallible unpacking without panicking, place an unparenthesized non-unit extraction call in an `if` or `for` header—optionally followed by a `; guard` expression:\n\n- `if (dx, dy := move.Move())` binds `dx` and `dy` only when `move` holds `.Move`; the bindings are in scope for the optional `; guard` and the `if` body, and excluded from `else`. - `for (c := nextEvent().Click(); c.y > 0)` repeats while the variant matches and the guard holds, with fresh per-iteration bindings.\n\nBuilt-in `Result<V, E>.error()` participates in conditional unpacking (`if (err := res.error())`) as well as `try`.",
         "code": "package main;\n\nimport \"io\";\n\nenum Event {\n    Load,\n    Move(int, int),\n    Click{x, y int},\n}\n\nfunc main() {\n    move := Event.Move(7, 8);\n    dx, dy := move.Move();\n\n    click := Event.Click{x: 1, y: 9};\n    if (c := click.Click(); c.y > 0) {\n        io.Println(dx, dy, c.x, c.y);\n    }\n}",
         "note": ""
       },
@@ -4015,28 +4015,36 @@ export const docs: Doc[] = [
     "slug": "library/net/http",
     "group": "Standard library",
     "title": "net/http",
-    "description": "Make HTTP and HTTPS requests with timeouts, custom headers, and cancellation.",
+    "description": "HTTP/1.1 and HTTPS clients and servers with TLS 1.2/1.3, routing, cookies, timeouts, and cancellation.",
     "sections": [
       {
         "id": "get",
         "title": "Making a request",
-        "text": "`http.Get(url)` fetches a URL and returns a `Result<http.Response>`. The response has `StatusCode` (such as `200`), `Status` (such as `200 OK`), `Header`, and `Body`, a string containing the whole response body. Status codes such as 404 are normal responses, not errors; errors are reserved for failures such as an unreachable server or an invalid certificate.",
+        "text": "`http.Get(url)` fetches a URL and returns a `Result<http.Response>`. The response has `StatusCode` (such as `200`), `Status` (such as `200 OK`), `Header`, `Trailer`, `Body` (an owned string), and `TLS Optional<ConnectionState>`. Status codes such as 404 are normal responses, not errors; errors are reserved for failures such as an unreachable server or an invalid certificate.",
         "code": "package main;\n\nimport \"io\";\nimport \"net/http\";\n\nfunc main() {\n    response := http.Get(\"https://example.com/\").unwrap();\n    io.Println(response.StatusCode, \" \", response.Header.Get(\"Content-Type\"));\n    io.Println(len(response.Body), \" bytes\");\n}",
         "note": "",
-        "after": "`http.Post(url, contentType, body)` sends a POST request with the given body."
+        "after": "`http.Head(url)`, `http.Post(url, contentType, body)`, and `http.PostForm(url, data)` are also available on both the package and `http.Client`."
       },
       {
         "id": "client",
-        "title": "Clients and timeouts",
-        "text": "For control over requests, declare an `http.Client` and set its fields; the zero value works. `Timeout` is a time limit in nanoseconds for the whole request, from connecting to reading the last byte, so use the units from the `time` package. Zero means no limit. A negative `Timeout` panics when the client sends a request. `MaxResponseBytes` caps the response size (16 MiB by default).",
+        "title": "Clients, redirects, cookies, and timeouts",
+        "text": "For control over requests, declare an `http.Client` and set its fields; the zero value works. `Timeout` is a time limit in nanoseconds for the whole request, from connecting to reading the last byte, so use the units from the `time` package. Zero means no limit. A negative `Timeout` panics when the client sends a request. `MaxResponseBytes` caps the response size (16 MiB by default). `Client` also supports `RedirectPolicy` (`Follow` / `NoFollow`), `MaxRedirects` (default 10), `CheckRedirect`, `Jar` (`http.NewCookieJar()`), and `ProxyURL`.",
         "code": "package main;\n\nimport \"io\";\nimport \"net/http\";\nimport \"time\";\n\nfunc main() {\n    client: http.Client;\n    client.Timeout = 5 * time.Second;\n    request := http.NewRequest(\"POST\", \"https://example.com/items\", \"{\\\"name\\\": \\\"rope\\\"}\").unwrap();\n    request.Header.Set(\"Content-Type\", \"application/json\");\n    response := client.Do(request).unwrap();\n    io.Println(response.Status);\n}",
         "note": "",
-        "after": "`http.NewRequest(method, url, body)` builds a request; an empty method means GET. `client.Do(request)` sends it, and `client.Get` and `client.Post` are shortcuts. A timed-out request fails with the error `http: timeout exceeded`."
+        "after": "`http.NewRequest(method, url, body)` accepts HTTP/HTTPS URLs including bracketed IPv6 literals (`http://[::1]:8080/path`); an empty method means GET. `client.Do(request)` sends it. A timed-out request fails with the error `http: timeout exceeded`. URL, query, cookie, and auth helpers include `PercentEncode`/`PercentDecode`, `QueryParse`/`QueryEncode`, `Base64Encode`/`Base64Decode`, `Cookie`, `SameSite`, `ParseSetCookie`, `ParseCookies`, and `SetCookie`."
+      },
+      {
+        "id": "server",
+        "title": "Servers, routing, and static files",
+        "text": "The server API follows Go's `net/http` design with `Server`, `ServeMux`, `Handler`, `HandlerFunc`, `ResponseWriter`, and `Flusher` (for chunked/SSE streaming). `ServeMux` supports method prefixes (`\"GET /items\"`), host prefixes, and named path wildcards (`\"/users/{id}\"`, `\"/files/{path...}\"`, read via `r.PathValue(\"id\")`).",
+        "code": "package main;\n\nimport \"net/http\";\n\nfunc main() {\n    mux := http.NewServeMux();\n    mux.HandleFunc(\"GET /hello/{name}\", func(w http.ResponseWriter, r *http.Request) {\n        w.Header().Set(\"Content-Type\", \"text/plain\");\n        if (name := r.PathValue(\"name\")) w.Write(\"hello \" + name);\n    });\n    http.ListenAndServe(\":8080\", mux).unwrap();\n}",
+        "note": "",
+        "after": "`Server` provides `Listen`, `Serve`, `ServeTLS`, `ListenAndServe`, `ListenAndServeTLS`, `Close`, and graceful `Shutdown(timeout)`, with configurable `ReadTimeout`, `WriteTimeout`, `IdleTimeout`, `MaxHeaderBytes`, `MaxBodyBytes`, `MaxConnections`, and `ErrorLog`. Static file and middleware helpers include `FileServer` (handle-confined to its root directory), `ServeFile`, `ServeContent` (MIME detection, `ETag`, `Range`), `StripPrefix`, `MaxBytesHandler`, `Error`, `NotFound`, and `Redirect`."
       },
       {
         "id": "headers",
         "title": "Headers",
-        "text": "`Header` is used for both requests and responses. `Set` replaces a header's value, `Add` appends another value, `Get` returns the first value (or an empty string), `Values` returns all of them, and `Del` removes the header. Names are case-insensitive. The client manages `Host`, `Connection`, `Content-Length`, and `Transfer-Encoding` itself, and setting them is an error.",
+        "text": "`Header` is used for both requests and responses. `Set` replaces a header's value, `Add` appends another value, `Get` returns the first value (or an empty string), `Lookup` returns `Optional<string>`, `Values` returns all of them, and `Del` removes the header. Names are case-insensitive. The client manages `Host`, `Connection`, `Content-Length`, and `Transfer-Encoding` itself, and setting them is an error.",
         "code": "",
         "note": ""
       },
@@ -4049,15 +4057,15 @@ export const docs: Doc[] = [
       },
       {
         "id": "tls",
-        "title": "Security and limits",
-        "text": "HTTPS connections always verify the server's certificate and hostname and require TLS 1.2 or newer, using the system's trusted certificates. To trust a private certificate authority, set `client.TLSClientConfig.RootCAFile` (an `http.TLSConfig`) to a PEM file. There is no option to turn verification off.\n\nRedirects are not followed, and proxies, cookies, compressed responses, IPv6 address literals in URLs, connection reuse, and HTTP servers are not supported yet. URL paths must already be percent-encoded.",
+        "title": "TLS, security, and limits",
+        "text": "`http.TLSConfig` configures both clients (`Client.TLSClientConfig`) and servers (`Server.TLSConfig`): `RootCAFile`, `ClientCAFile`/`ClientCAPEM` (mTLS), `CertFile`/`KeyFile`, in-memory `CertPEM`/`KeyPEM`, `ServerName`, `MinVersion`/`MaxVersion` (`TLSVersion.Default`, `TLS12`, `TLS13`; defaults to TLS 1.2+), `ClientAuth` (`None`, `VerifyIfGiven`, `RequireAndVerify`), and `InsecureSkipVerify` (default `false`).\n\nHTTP/2, HTTP/3, response compression, and client connection pooling are not implemented yet. URL paths must already be percent-encoded.",
         "code": "",
         "note": ""
       },
       {
         "id": "requirements",
         "title": "Requirements",
-        "text": "The native implementation uses libcurl 7.68 or newer, built with TLS support. The installer's dependency bundle includes it; otherwise install your system's libcurl development package (such as `libcurl4-openssl-dev` on Debian and Ubuntu). The compiler links libcurl automatically for programs that import `net/http`.\n\nOn WebAssembly, the package compiles, but you must supply a transport by setting `client.Transport` to an `http.RoundTripper`: a value with a `RoundTrip(request Request) Result<Response>` method that performs the request through the host. A transport can be set on native targets too, for example to record requests in tests.",
+        "text": "Native clients use libcurl 7.68 or newer, built with TLS support. The installer's dependency bundle includes it; otherwise install your system's libcurl development package (such as `libcurl4-openssl-dev` on Debian and Ubuntu). The compiler links libcurl automatically for programs that import `net/http`. Native TLS servers dynamically load OpenSSL (`libssl`) at runtime with no extra link flags.\n\nOn WebAssembly, the package compiles, but you must supply a transport by setting `client.Transport` to an `http.RoundTripper`: a value with a `RoundTrip(request Request) Result<Response>` method that performs the request through the host. A transport can be set on native targets too, for example to record requests in tests.",
         "code": "",
         "note": ""
       }
@@ -4639,7 +4647,7 @@ export const docs: Doc[] = [
             ],
             [
               "Splitting and joining",
-              "`Split(text, sep)`, `SplitN(text, sep, limit)`, `Fields` (split on whitespace), `Lines`, `Cut(text, sep)`, `Join(parts, sep)`"
+              "`Split(text, sep)`, `SplitN(text, sep, limit)`, `Fields` (split on whitespace), `Lines`, `Cut(text, sep)`, `CutPrefix(text, prefix)`, `CutSuffix(text, suffix)`, `Join(parts, sep)`"
             ],
             [
               "Trimming",
