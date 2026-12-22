@@ -156,6 +156,17 @@
 					</div>
 					<span aria-hidden="true">→</span>
 				</a>
+				<a
+					href="https://github.com/ocean-foundation/ocean/blob/main/BENCHMARKS.md"
+					target="_blank"
+					rel="noopener noreferrer"
+				>
+					<div>
+						<h3>Benchmarks</h3>
+						<p>Cross-language runtime benchmarks comparing Ocean against C, C++, and Rust.</p>
+					</div>
+					<span aria-hidden="true">↗</span>
+				</a>
 			</div>
 		</div>
 		<div class="development-note">

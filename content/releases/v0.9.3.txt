@@ -1,0 +1,17 @@
+=== v0.9.3
+This release delivers major compiler, runtime, and standard-library performance optimizations, bringing default `-O1` idiomatic Ocean performance up to 2.51× faster (geometric mean across 8 cross-language benchmarks) and on par with or faster than C, C++, and Rust across every workload without changing the language specification.
+
+### Compiler (`driver` & `backend`)
+- **LLVM bitcode runtime linking:** `ocean_core.c` is now compiled to LLVM bitcode at `-O2` and merged with user modules via `llvm-link`, enabling full cross-module inlining of hot array, string, and map runtime helpers; `-funroll-loops` is enabled at default `-O1`.
+- **Loop & memory optimizations:** added strict TBAA metadata (`"any pointer"` vs `"oc-elem"`), loop-invariant dynamic array hoisting (`data`/`len`), bounds-check elision (`nsw` induction variables, immutable init array lengths, and address-space `assume`), lazy leaf panic frames, loop pre-reservation for unconditional appends, direct 8/16-byte register loads/stores for checked array element copies, and IEEE-754-exact matrix-multiplication loop interchange.
+- **Copy elision & borrowing:** borrowed map-lookup keys and read-only local array elements, moved fresh string/slice casts and last-use owned locals (preserving dynamic-array capacity observations), and routed scalar appends through `oc_arr_push`.
+
+### Runtime (`compiler/runtime`)
+- **Compact `OcArr` & slab allocator:** shrunk `OcArr` to 24 bytes, added a per-thread 64 KiB bump-pointer slab pool (with `MADV_HUGEPAGE` and 64-byte cache-line alignment for 65–128 B allocations), uninitialized plain-array allocation, and fast inline push/pop helpers.
+- **Faster `OcMap` & hashing:** upgraded map hashing to a fast 64-bit hash, added 1-byte SwissTable-style control tags and a 1-entry TLS lookup cache, and hardened empty-string key handling and self-assignment (`m[k] = m[k]`).
+
+### Standard library (`sort`)
+- **Branchless BlockQuicksort:** upgraded `sort.Ints`, `sort.Floats`, `sort.Strings`, and `sort.Unstable<T>` to branchless BlockQuicksort with Tukey's ninther pivot selection and equal-element partitioning (while keeping `sort.Slice<T>` as a stable merge sort).
+
+### Documentation
+- **Cross-language benchmarks:** added [`BENCHMARKS.md`](https://github.com/ocean-foundation/ocean/blob/main/BENCHMARKS.md) with idiomatic and super-optimized charts, programs, tool versions, and system specs comparing Ocean v0.9.2, Ocean v0.9.3 (`-O1` and `-O2`), C, C++, and Rust.
