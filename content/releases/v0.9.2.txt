@@ -1,0 +1,10 @@
+=== v0.9.2
+This release adds the `math/rand` pseudo-random number generation package to the standard library and fixes compile-time mixed-signedness constant-length evaluation in the compiler.
+
+### Standard library (`math/rand`)
+- **64-bit & 128-bit random sampling:** added `math/rand` modeled on Go's `math/rand/v2` using Ocean's 64-bit (`int`, `uint`, `float`) and 128-bit (`varint(128)`, `varuint(128)`, `f128`) types, with `Int()` and `Int128()` covering the full signed ranges, unbiased bounded sampling (`IntN`, `Int128N`, `UintN`, `Uint128N`), `Uint()`, `Uint128()`, `Float()` (53-bit binary64), `Float128()` (113-bit binary128), `NormFloat()`, `ExpFloat()`, `Perm(n)`, and `Shuffle(n, swap)`.
+- **Generators & distributions:** added the `Source` interface (`Uint() uint`), `Rand` (`New(src)`), `PCG` (`NewPCG(s1, s2)` using Go's PCG-DXSM output permutation), `ChaCha8` (`NewChaCha8(seed)` with 32-block forward-secrecy rekeying and `Read(*[]u8) Result<int>`), and `Zipf` (`NewZipf(r, s, v, imax) Optional<*Zipf>`).
+- **Concurrency-safe global default:** top-level functions use a lazily auto-seeded global generator protected by `sync.Mutex` on native targets and usable single-threaded on WebAssembly.
+
+### Compiler (`check`)
+- **Mixed-signedness constant-length expressions:** fixed compile-time constant array-length evaluation (`constLength`) to convert operands to their common integer type before evaluating `/`, `%`, and `>>` (matching SPEC §9.2 and runtime evaluation when mixing signed and unsigned integer types such as `u8` and `i8`).

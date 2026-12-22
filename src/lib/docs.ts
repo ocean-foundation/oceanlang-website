@@ -4404,6 +4404,10 @@ export const docs: Doc[] = [
           {
             "label": "math/cmplx",
             "href": "/docs/library/math/cmplx/"
+          },
+          {
+            "label": "math/rand",
+            "href": "/docs/library/math/rand/"
           }
         ]
       }
@@ -4456,6 +4460,52 @@ export const docs: Doc[] = [
         "id": "branches",
         "title": "Branch cuts and special values",
         "text": "The functions return principal values, and angles are in radians, with `Phase` in the range from -π to π. `Log`, `Sqrt`, and `Pow` have their branch cut along the negative real axis, and the sign of a zero imaginary part picks the side: `Sqrt(complex(-4.0, 0.0))` is `(0+2i)`, while `Sqrt(complex(-4.0, -0.0))` is `(0-2i)`.\n\n`IsInf` is true when either part is infinite, and `IsNaN` when either part is NaN and neither is infinite, so a value with one infinite part counts as infinite. `Inf()` is `complex(+Inf, +Inf)`. `Pow(0, y)` is 1 when `y` is 0, 0 when `real(y) > 0`, and `Inf()` otherwise. `Abs` doesn't overflow when the parts are large. The functions are as accurate as the `math` functions they are built on.\n\nFor other complex types, convert with `->`: `cmplx.Sqrt(z -> complex128)`.",
+        "code": "",
+        "note": ""
+      }
+    ]
+  },
+  {
+    "slug": "library/math/rand",
+    "group": "Standard library",
+    "title": "math/rand",
+    "description": "Pseudo-random 64-bit and 128-bit integers, floats, distributions, permutations, PCG, ChaCha8, and Zipf generators.",
+    "sections": [
+      {
+        "id": "overview",
+        "title": "Overview",
+        "text": "The `math/rand` package provides pseudo-random number generation modeled on Go's `math/rand/v2`, adapted to Ocean's 64-bit (`int`, `uint`, `float`) and 128-bit (`varint(128)`, `varuint(128)`, `f128`) numeric types. Top-level functions draw from an auto-seeded global generator that is mutex-protected on native targets and usable single-threaded on WebAssembly.",
+        "code": "package main;\n\nimport \"io\";\nimport \"math/rand\";\n\nfunc main() {\n    r := rand.New(rand.NewPCG(1, 2));\n    io.Println(r.Uint());\n}",
+        "note": "",
+        "table": {
+          "headers": [
+            "Group",
+            "Functions & types"
+          ],
+          "rows": [
+            [
+              "Integers",
+              "`Int()`, `IntN(n)`, `Int128()`, `Int128N(n)`, `Uint()`, `UintN(n)`, `Uint128()`, `Uint128N(n)`"
+            ],
+            [
+              "Floats & distributions",
+              "`Float()`, `Float128()`, `NormFloat()`, `ExpFloat()`"
+            ],
+            [
+              "Permutations",
+              "`Perm(n)`, `Shuffle(n, swap)`"
+            ],
+            [
+              "Generators & sources",
+              "`Source`, `Rand`, `New(src)`, `PCG`, `NewPCG(s1, s2)`, `ChaCha8`, `NewChaCha8(seed)`, `Zipf`, `NewZipf(r, s, v, imax)`"
+            ]
+          ]
+        }
+      },
+      {
+        "id": "details",
+        "title": "Ranges, precision, and generators",
+        "text": "`Int()` and `Int128()` return values across the full signed ranges `[-2^63, 2^63 - 1]` and `[-2^127, 2^127 - 1]`. `IntN(n)`, `Int128N(n)`, `UintN(n)`, and `Uint128N(n)` return unbiased values in `[0, n)` and panic if `n <= 0` (or `n == 0` for unsigned). `Float()` returns a binary64 value in `[0.0, 1.0)` with 53-bit significand precision; `Float128()` returns a binary128 value in `[0.0, 1.0)` with 113-bit precision.\n\n`PCG` implements PCG-DXSM matching Go's `math/rand/v2.PCG`. `ChaCha8` provides a ChaCha8-based stream with 32-block rekeying and `Read(*[]u8) Result<int>`. `NewZipf(r, s, v, imax)` returns `Optional<*Zipf>` (`none` for invalid or numerically degenerate parameters). Because Ocean closures capture by value, capture a pointer (`p := &items;`) when swapping elements of a dynamic array in `Shuffle`.",
         "code": "",
         "note": ""
       }
