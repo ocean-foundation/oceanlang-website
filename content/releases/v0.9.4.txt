@@ -1,0 +1,21 @@
+=== v0.9.4
+This release delivers major compiler, runtime, and `net/http` server performance optimizations, plus LSP import-formatting polish. Default `-O1` idiomatic Ocean now outperforms C (`clang -O2`) on all 8 cross-language benchmarks, and the `net/http` server scales cleanly under high concurrency with dramatically lower peak memory usage.
+
+### Breaking Changes
+> Normally, breaking changes would be released in a new minor version (`v0.10`), however this release remains in `v0.9.x` (`v0.9.4`) because the breaking surface is very small and does not affect typical usage.
+- **`net/http` `(*Request).PathValue` pointer receiver:** changed `Request.PathValue(name string) Optional<string>` from a value receiver `(r Request)` to a pointer receiver `(r *Request)` to avoid deep-copying the entire `Request` (including headers and body) on every path-parameter lookup. Standard HTTP handlers already receive `*http.Request` and addressable local `http.Request` values auto-borrow, so only callers invoking `.PathValue(...)` on a non-addressable rvalue or `const`/`*const http.Request` need updating.
+
+### Standard library (`net/http`)
+- **High-concurrency `ServeMux` & shutdown locking:** replaced exclusive per-request mutexes in `ServeMux` and `serverState` with a cache-line-padded 64-stripe reader-writer lock (`stripedRWLock`) with cancellation-safe cleanup under `threads.Kill`, and added an O(1) exact-path fast path with pre-split wildcard segments.
+- **Faster HTTP/1.1 framing, I/O, and memory reclamation:** eliminated double request-header parsing, added in-place `index`/`indexFrom` and fast-path `lower`/`trim` helpers, serialized responses directly into `[]i8` buffers without per-request streaming closures, enabled `TCP_NODELAY` with optimistic non-blocking `recv`/`send` before `poll`, and extracted per-request handling out of the keep-alive loop so request memory is reclaimed immediately (~31× lower peak RSS under sustained keep-alive load).
+
+### Compiler (`driver`, `backend`, & `lsp`)
+- **Vectorization & SIMD:** enabled `-fvectorize` and `-fslp-vectorize` on default native `-O1` builds, added a general 2-wide `<2 x double>` whole-function SIMD vectorizer with IEEE-754-exact lane masking, and added bool-count loop vectorization.
+- **Memory, maps, & bounds-check optimizations:** added non-escaping stack-allocated `string` views for temporary slice casts, direct map-entry upsert lowering (`m[k] = m[k] + v`, `m[k]++`, lookup-and-update), loop-invariant element promotion with disjoint `!alias.scope`/`!noalias` metadata, hoisted swap lowering, and stronger control-flow-isolated bounds-check elision; fixed nil-receiver guards in `isPtrOrBufWriteLhs` and `nodeHasAliasRisk`.
+- **LSP auto-import spacing:** `ocean check --lsp` now leaves a blank line between the `package` declaration and auto-inserted `import` statements; `.oc` files across the compiler and standard library were formatted to match.
+
+### Runtime (`compiler/runtime`)
+- **Flat string-key `OcMap` & lazy panic frames:** added inline flat string-key buckets (`str_flat` / `str8_only` with 8-byte fast hash) and single-probe upsert helpers (`oc_map_entry`, `oc_map_entry_str8`), null-skipping `oc_map_snapshot` for `for (_, v := range m)` loops, and lazy panic-frame push (`oc_lazy_frame_push`) to shrink cold panic-path IR for better `-O1` inlining.
+
+### Documentation
+- **Updated benchmarks:** refreshed [`BENCHMARKS.md`](https://github.com/ocean-foundation/ocean/blob/main/BENCHMARKS.md) and charts for `v0.9.4` (idiomatic Ocean `-O1` GeoMean 26.62 ms vs C `clang -O2` 43.87 ms, 1.65× faster; 1.30× faster than `v0.9.3`).
